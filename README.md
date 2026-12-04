@@ -108,7 +108,7 @@ sudo ./scripts/setup-host.sh     # the only step that needs root
 ./scripts/check-install.sh       # verify the install
 ```
 
-This script flow runs Docker Compose directly, without Komodo, and creates no user account. For a local evaluation install, add `VOIPBIN_SANDBOX_DEV_SEED=true` to `.env` before running `start.sh` to create a test account (see [What Gets Created](install/README.md#what-gets-created)) and an API access key. Never enable it on a host reachable from the internet.
+This script flow runs Docker Compose directly, without Komodo, and creates no user account. For a local evaluation install, add `VOIPBIN_SANDBOX_DEV_SEED=true` to `.env` before running `start.sh` to create a test account (see [What Gets Created](install/README.md#what-gets-created)) and an API access key (this step needs `jq` on the host). Never enable it on a host reachable from the internet.
 
 </details>
 
