@@ -143,10 +143,12 @@ derive_domain_env() {
     DERIVED_API_URL="https://api.${d}${api_port_suffix}/"
     DERIVED_WEBSOCKET_URL="wss://api.${d}${api_port_suffix}/v1.0/ws"
     DERIVED_REGISTRAR_URL="wss://sip.${d}:5066"
-    DERIVED_REGISTRAR_DOMAIN="registrar.${d}"
+    # reg.<d> matches the current Kamailio build's validate_authentication,
+    # which no longer accepts the legacy registrar.<d> suffix.
+    DERIVED_REGISTRAR_DOMAIN="reg.${d}"
     DERIVED_CONFERENCE_URL="wss://conference.${d}"
     DERIVED_CONFERENCE_DOMAIN="conference.${d}"
-    DERIVED_DOMAIN_NAME_EXTENSION="registrar.${d}"
+    DERIVED_DOMAIN_NAME_EXTENSION="reg.${d}"
     DERIVED_DOMAIN_NAME_TRUNK="trunk.${d}"
     # EMAIL_VERIFY_BASE_URL and API_PUBLIC_BASE_URL are byte-identical
     # computations by design, not duplication to collapse: they feed two
@@ -1005,7 +1007,7 @@ generate_coredns_config() {
 #   sip.voipbin.test                -> $kamailio_ip
 #   pstn.voipbin.test               -> $kamailio_ip
 #   trunk.voipbin.test              -> $kamailio_ip
-#   *.registrar.voipbin.test        -> $kamailio_ip
+#   *.reg.voipbin.test               -> $kamailio_ip
 
 # Web services - resolve to host IP (Docker handles port mapping)
 api.voipbin.test {

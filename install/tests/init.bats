@@ -964,7 +964,7 @@ teardown() {
     openssl req -x509 -nodes -newkey rsa:2048 \
         -keyout "$TEST_TEMP_DIR/byo.key" -out "$TEST_TEMP_DIR/byo.pem" \
         -days 90 -subj "/CN=example.com" \
-        -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.registrar.example.com" 2>/dev/null
+        -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.reg.example.com" 2>/dev/null
 
     run main --mode external --domain example.com --tls byo \
         --cert "$TEST_TEMP_DIR/byo.pem" --key "$TEST_TEMP_DIR/byo.key" --yes
@@ -979,7 +979,7 @@ teardown() {
     assert_file_contains "$TEST_TEMP_DIR/.env" "TLS_MODE=byo"
     # generate_cert loop and generate_api_cert did not run: no .voipbin.test
     # cert directories; the BYO layout for the external domain exists instead
-    [[ ! -d "$TEST_TEMP_DIR/certs/registrar.voipbin.test" ]]
+    [[ ! -d "$TEST_TEMP_DIR/certs/reg.voipbin.test" ]]
     [[ -f "$TEST_TEMP_DIR/certs/sip.example.com/fullchain.pem" ]]
     [[ -f "$TEST_TEMP_DIR/certs/api/cert.pem" ]]
     local last_line
@@ -1002,7 +1002,7 @@ teardown() {
     openssl req -x509 -nodes -newkey rsa:2048 \
         -keyout "$TEST_TEMP_DIR/byo.key" -out "$TEST_TEMP_DIR/byo.pem" \
         -days 90 -subj "/CN=example.com" \
-        -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.registrar.example.com" 2>/dev/null
+        -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.reg.example.com" 2>/dev/null
 
     run main --mode external --domain example.com --tls byo \
         --cert "$TEST_TEMP_DIR/byo.pem" --key "$TEST_TEMP_DIR/byo.key" \
@@ -1033,7 +1033,7 @@ teardown() {
     openssl req -x509 -nodes -newkey rsa:2048 \
         -keyout "$TEST_TEMP_DIR/byo.key" -out "$TEST_TEMP_DIR/byo.pem" \
         -days 90 -subj "/CN=example.com" \
-        -addext "subjectAltName=DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:registrar.example.com" 2>/dev/null
+        -addext "subjectAltName=DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:reg.example.com" 2>/dev/null
 
     run main --mode external --domain example.com --tls byo \
         --cert "$TEST_TEMP_DIR/byo.pem" --key "$TEST_TEMP_DIR/byo.key" \
@@ -1054,7 +1054,7 @@ teardown() {
     openssl req -x509 -nodes -newkey rsa:2048 \
         -keyout "$TEST_TEMP_DIR/byo.key" -out "$TEST_TEMP_DIR/byo.pem" \
         -days 90 -subj "/CN=example.com" \
-        -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.registrar.example.com" 2>/dev/null
+        -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.reg.example.com" 2>/dev/null
 
     run main --mode external --domain example.com --tls byo \
         --cert "$TEST_TEMP_DIR/byo.pem" --key "$TEST_TEMP_DIR/byo.key" --yes
@@ -1076,7 +1076,7 @@ teardown() {
     openssl req -x509 -nodes -newkey rsa:2048 \
         -keyout "$TEST_TEMP_DIR/byo.key" -out "$TEST_TEMP_DIR/byo.pem" \
         -days 90 -subj "/CN=example.com" \
-        -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.registrar.example.com" 2>/dev/null
+        -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.reg.example.com" 2>/dev/null
 
     run main --mode external --domain example.com --tls byo \
         --cert "$TEST_TEMP_DIR/byo.pem" --key "$TEST_TEMP_DIR/byo.key" --yes
@@ -1635,6 +1635,30 @@ exit 0'
     [[ "$status" -eq 0 ]]
     grep -q '^AMI_USERNAME=asterisk$' "$TEST_TEMP_DIR/.env"
     grep -q '^AMI_PASSWORD=asterisk$' "$TEST_TEMP_DIR/.env"
+}
+
+@test "init.sh generates KAMAILIO_PROBE_TOKEN (16-128 chars of [A-Za-z0-9._~-])" {
+    load_init_functions
+    mock_ip_route "192.168.1.100"
+    mock_command_script "mkcert" '
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -cert-file) echo "stub-cert" > "$2"; shift 2 ;;
+        -key-file) echo "stub-key" > "$2"; shift 2 ;;
+        -CAROOT) echo "/stub/caroot"; exit 0 ;;
+        -check) exit 0 ;;
+        -install) exit 0 ;;
+        *) shift ;;
+    esac
+done
+exit 0'
+
+    run main --yes
+
+    [[ "$status" -eq 0 ]]
+    local token
+    token="$(grep '^KAMAILIO_PROBE_TOKEN=' "$TEST_TEMP_DIR/.env" | cut -d= -f2-)"
+    [[ "$token" =~ ^[A-Za-z0-9._~-]{16,128}$ ]]
 }
 
 # =============================================================================

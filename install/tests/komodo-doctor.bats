@@ -342,7 +342,7 @@ certs_fixture() {
     install_env
     DOCTOR_DOCKER_OK=true
     DOCTOR_STAGE="running"
-    DOCTOR_DOMAIN_EXT="registrar.voipbin.test"
+    DOCTOR_DOMAIN_EXT="reg.voipbin.test"
     check_realm > "$T/out.txt"
     grep -q '^FIX realm: docker compose up -d registrar-manager$' "$T/out.txt"
     mark_adopted

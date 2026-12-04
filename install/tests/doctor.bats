@@ -36,7 +36,7 @@ make_internal_env() {
         "BASE_DOMAIN=voipbin.test" \
         "HOST_EXTERNAL_IP=192.168.1.100" \
         "KAMAILIO_EXTERNAL_IP=192.168.1.108" \
-        "DOMAIN_NAME_EXTENSION=registrar.voipbin.test"
+        "DOMAIN_NAME_EXTENSION=reg.voipbin.test"
 }
 
 make_external_env() {
@@ -47,7 +47,7 @@ make_external_env() {
         "BASE_DOMAIN=example.com" \
         "HOST_EXTERNAL_IP=203.0.113.10" \
         "KAMAILIO_EXTERNAL_IP=203.0.113.11" \
-        "DOMAIN_NAME_EXTENSION=registrar.example.com"
+        "DOMAIN_NAME_EXTENSION=reg.example.com"
 }
 
 # =============================================================================
@@ -229,7 +229,7 @@ exit 0'
 # (identical-environment assertion, design §8 item 10).
 stub_docker_doctor() {
     local scenario="${1:-healthy}"
-    local domain_ext="${2:-registrar.voipbin.test}"
+    local domain_ext="${2:-reg.voipbin.test}"
     # Healthy default: every service has applied its migrations. Tests that
     # need another state rewrite these files after calling this stub.
     write_service_owned_schema "" ""
@@ -433,7 +433,7 @@ setup_healthy_external() {
     seed_byo_cert example.com
     touch "$PROJECT_DIR/.test_data_initialized"
     echo "nameserver 8.8.8.8" > "$RESOLV_FIXTURE"
-    stub_docker_doctor healthy "registrar.example.com"
+    stub_docker_doctor healthy "reg.example.com"
     stub_dig_doctor "203.0.113.10" "203.0.113.11"
     stub_ss_quiet
     stub_ip "203.0.113.10" yes

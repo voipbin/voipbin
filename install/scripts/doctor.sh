@@ -384,7 +384,7 @@ check_dns_internal() {
 
 # External-mode DNS: every runbook record via the system resolver, diffed
 # against .env - one indented line per mismatch/missing record, one DOCTOR
-# fail with the count. The synthetic doctor-probe label tests the *.registrar
+# fail with the count. The synthetic doctor-probe label tests the *.reg
 # wildcard (the only way to test one).
 check_dns_external() {
     install_gate dns-external || return
@@ -392,7 +392,7 @@ check_dns_external() {
     if [[ "$DOCTOR_MODE" != "external" ]]; then doctor_result dns-external skip "$mode_why"; return; fi
     if ! command -v dig &> /dev/null; then doctor_result dns-external skip "dig not installed"; return; fi
     local d="$DOCTOR_BASE_DOMAIN" mismatches=0 total=0 r fqdn expected got diff_lines=()
-    for r in api admin meet talk sip sip-service conference trunk pstn registrar doctor-probe.registrar; do
+    for r in api admin meet talk sip sip-service conference trunk pstn reg doctor-probe.reg; do
         case "$r" in
             api|admin|meet|talk) expected="$DOCTOR_HOST_IP" ;;
             *) expected="$DOCTOR_KAMAILIO_IP" ;;

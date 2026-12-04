@@ -297,7 +297,7 @@ services:
   # Kamailio SIP proxy - uses host network for SIP/RTP
   # Config is generated at startup via environment variables
   kamailio:
-    image: voipbin/voip-kamailio@sha256:2c6f42f6a9ad5def7dddaab0494ee3e87289a122b8b3d72c534e381d87e8c1ef
+    image: voipbin/voip-kamailio@sha256:d55e56e6d0d562102157fc5368f0cf4f78eb91c8148573bf90ac1fb3d1813088
     container_name: voipbin-kamailio
     restart: unless-stopped
     network_mode: host
@@ -341,6 +341,9 @@ services:
       - REDIS_CACHE_ADDRESS=${KAMAILIO_REDIS_HOST:-127.0.0.1}
       # PSTN whitelist - defaults to host IP so local PSTN-style calls work
       - PSTN_WHITELIST_IPS=${PSTN_WHITELIST_IPS:-${HOST_EXTERNAL_IP:-127.0.0.1}}
+      # Shared with kamailio-proxy (KAMAILIO_PROBE_TOKEN): enables the token-protected
+      # provider probe API on KAMAILIO_INTERNAL_ADDR:5060/tcp. Generated per install by init.sh.
+      - PROVIDER_PROBE_TOKEN=${KAMAILIO_PROBE_TOKEN}
     depends_on:
       rtpengine:
         condition: service_healthy
@@ -355,6 +358,25 @@ services:
       retries: 3
       start_period: 40s
     logging: *default-logging
+
+  # Provider health probe client. It sends no SIP itself: it asks Kamailio's
+  # token-protected probe API (KAMAILIO_PROBE_URL) to send the OPTIONS/INVITE
+  # probes, so a probe leaves from the socket real calls use. The token must
+  # equal kamailio's PROVIDER_PROBE_TOKEN (both read KAMAILIO_PROBE_TOKEN).
+  kamailio-proxy:
+    image: voipbin/voip-kamailio-proxy@sha256:b4a0adad350d42aa3fd5a8eca95492a0bfbc056f76f84ea149fa44d378573f59
+    container_name: voipbin-kamailio-proxy
+    restart: always
+    logging: *default-logging
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      - RABBITMQ_ADDRESS=amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@${RABBITMQ_HOST:-rabbitmq}:${RABBITMQ_PORT:-5672}
+      - KAMAILIO_PROBE_URL=${KAMAILIO_PROBE_URL:-http://10.100.0.200:5060}
+      - KAMAILIO_PROBE_TOKEN=${KAMAILIO_PROBE_TOKEN}
+      - PROMETHEUS_ENDPOINT=/metrics
+      - PROMETHEUS_LISTEN_ADDRESS=:2112
 
   # ===========================================================================
   # Asterisk Media Servers
@@ -623,7 +645,7 @@ services:
     command: ./agent-manager
 
   ai-manager:
-    image: voipbin/bin-ai-manager@sha256:8ea3196ae70f2983044a3aad8d50ae5dbf01dfd661e2e46c4d6f95d479322f73
+    image: voipbin/bin-ai-manager@sha256:599b31f5fe444ec5100e8fd9acbe449796ad5754e94020b428b0858750e4461c
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -666,7 +688,7 @@ services:
     command: ./ai-manager
 
   api-manager:
-    image: voipbin/bin-api-manager@sha256:2cc137b02c2383ca73b1ae5d14be56ef0100f6b8099fca67eeac8c5f69bda8ff
+    image: voipbin/bin-api-manager@sha256:e306e74dcb6e631e469104e0bbaf01b207b68d86386ebabc6165230f393e481c
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -706,7 +728,7 @@ services:
     command: ./api-manager
 
   billing-manager:
-    image: voipbin/bin-billing-manager@sha256:ab39010672b96a048d4fda862540a96fc8b9ee4aa07c2a55910539e158bb0db3
+    image: voipbin/bin-billing-manager@sha256:bfcfbf4d1f49d5526b606e2f3eaf136419e14f1d879d57c0a0359c7e87902117
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -733,7 +755,7 @@ services:
     command: ./billing-manager
 
   call-manager:
-    image: voipbin/bin-call-manager@sha256:2ef14ff25da5cad5ecf9cb36b856bcbba8034eafae29ccc50cedf6db15440ad4
+    image: voipbin/bin-call-manager@sha256:eef4af16f3391e0c7dbe38a9278c43aa6609e4b1f500d8da3b3ed1ab5a041fe6
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1305,13 +1327,13 @@ services:
       - REDIS_DATABASE=1
       - PROMETHEUS_ENDPOINT=/metrics
       - PROMETHEUS_LISTEN_ADDRESS=:2112
-      - DOMAIN_NAME_EXTENSION=${DOMAIN_NAME_EXTENSION:-registrar.voipbin.test}
+      - DOMAIN_NAME_EXTENSION=${DOMAIN_NAME_EXTENSION:-reg.voipbin.test}
       - DOMAIN_NAME_TRUNK=${DOMAIN_NAME_TRUNK:-trunk.voipbin.test}
       - DOMAIN_SHORT_LABEL_ENABLED=${DOMAIN_SHORT_LABEL_ENABLED:-false}
     command: ./registrar-manager
 
   route-manager:
-    image: voipbin/bin-route-manager@sha256:44e5b8e44e99ac8ba4c7bdd12b7b0a154f526a0f2d53ec8182c71313d35bd7f9
+    image: voipbin/bin-route-manager@sha256:936d0882d3b8a5fed4cde774dbdf7cda036435e63ff80578e623678c59a9f432
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1762,7 +1784,7 @@ services:
       # Per-service URL overrides for local development
       - REACT_APP_API_URL=${API_URL:-https://api.voipbin.test:8443/}
       - REACT_APP_WEBSOCKET_URL=${WEBSOCKET_URL:-wss://api.voipbin.test:8443/v1.0/ws}
-      - REACT_APP_REGISTRAR_DOMAIN=${REGISTRAR_DOMAIN:-registrar.voipbin.test}
+      - REACT_APP_REGISTRAR_DOMAIN=${REGISTRAR_DOMAIN:-reg.voipbin.test}
 
   square-meet:
     image: voipbin/square-meet@sha256:395a410f8d889f0200b0198752489cde565598dcb28fdddad6ec18642db23309
@@ -1813,7 +1835,7 @@ services:
       - REACT_APP_API_URL=${API_URL:-https://api.voipbin.test:8443/}
       - REACT_APP_WEBSOCKET_URL=${WEBSOCKET_URL:-wss://api.voipbin.test:8443/v1.0/ws}
       - REACT_APP_REGISTRAR_URL=${REGISTRAR_URL:-wss://sip.voipbin.test:5066}
-      - REACT_APP_REGISTRAR_DOMAIN=${REGISTRAR_DOMAIN:-registrar.voipbin.test}
+      - REACT_APP_REGISTRAR_DOMAIN=${REGISTRAR_DOMAIN:-reg.voipbin.test}
 
 volumes:
   redis_data:

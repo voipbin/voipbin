@@ -580,7 +580,7 @@ load_sip_extensions_summary_gate() {
 
     {
         echo 'run_sip_extensions_summary_gate() {'
-        echo 'local ext_domain="${DOMAIN_NAME_EXTENSION:-registrar.voipbin.test}"'
+        echo 'local ext_domain="${DOMAIN_NAME_EXTENSION:-reg.voipbin.test}"'
         cat "$extracted"
         echo '}'
     } > "$extracted.fn"
@@ -624,7 +624,7 @@ load_sip_extensions_summary_gate() {
 
     [[ "$output" == *"Default SIP Extensions"* ]]
     [[ "$output" == *"1000 / pass1000"* ]]
-    [[ "$output" == *"SIP Domain:    cust-123.registrar.voipbin.test"* ]]
+    [[ "$output" == *"SIP Domain:    cust-123.reg.voipbin.test"* ]]
 }
 
 # =============================================================================

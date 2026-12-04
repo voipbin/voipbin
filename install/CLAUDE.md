@@ -307,7 +307,7 @@ shape, so parsers must handle all three status values.
 ### Caveat: mode/domain switching
 
 The base domain is baked into database state (extension SIP realms are
-`{customer_id}.registrar.<domain>`), so `init.sh` refuses a mode or domain
+`{customer_id}.reg.<domain>`), so `init.sh` refuses a mode or domain
 switch on an existing `.env`. Escape hatches: full reset
 (`./scripts/clean.sh --volumes --purge`, always the combined form — this also
 removes the live `docker-compose.yml`/`versions.lock`, re-copied fresh from
@@ -334,8 +334,8 @@ domain; `voipbin dns` prints this table with actual values substituted:
 | `admin.<d>` / `meet.<d>` / `talk.<d>` | A | Host IP | Web UIs (:3003/:3004/:3005) |
 | `sip.<d>` | A | Kamailio external IP | SIP signaling / WSS (:5060/:5066) |
 | `sip-service.<d>`, `conference.<d>`, `trunk.<d>`, `pstn.<d>` | A | Kamailio external IP | SIP surfaces |
-| `registrar.<d>` | A | Kamailio external IP | Apex registrar name, **not** covered by the wildcard below |
-| `*.registrar.<d>` | A | Kamailio external IP | Per-customer SIP realm resolution |
+| `reg.<d>` | A | Kamailio external IP | Apex reg name, **not** covered by the wildcard below |
+| `*.reg.<d>` | A | Kamailio external IP | Per-customer SIP realm resolution |
 
 Host IP and Kamailio IP are two distinct addresses on the same subnet;
 external mode targets directly-routable hosts (single-public-IP NAT
@@ -613,7 +613,7 @@ dig @127.0.0.1 voipbin.test
 
 # Test system DNS resolution
 dig voipbin.test
-ping registrar.voipbin.test
+ping reg.voipbin.test
 
 # Linux: Check resolv.conf
 cat /etc/resolv.conf  # Should show nameserver 127.0.0.1 first, then fallback upstream(s)
@@ -641,7 +641,7 @@ SIP phones and softphones on your LAN can use the sandbox's DNS server to resolv
    - DNS Server: `192.168.45.152` (your host IP)
 
 3. **Configure SIP registration:**
-   - SIP Server: `sip.voipbin.test` or `{customer_id}.registrar.voipbin.test`
+   - SIP Server: `sip.voipbin.test` or `{customer_id}.reg.voipbin.test`
    - The device will resolve this to Kamailio's IP automatically
 
 This works because CoreDNS listens on the host's LAN IP, not just localhost.
@@ -675,7 +675,7 @@ Key variables:
 | `TELNYX_API_KEY` / `TELNYX_CONNECTION_ID` / `TELNYX_PROFILE_ID` | Telnyx phone numbers (number-manager) and SMS (message-manager); both services store it |
 | `SENDGRID_API_KEY` / `MAILGUN_API_KEY` | Email delivery |
 | `AWS_ACCESS_KEY` / `AWS_SECRET_KEY` | Transcription (AWS Transcribe) |
-| `DOMAIN_NAME_EXTENSION` | SIP domain suffix for extensions (default: `registrar.voipbin.test`) |
+| `DOMAIN_NAME_EXTENSION` | SIP domain suffix for extensions (default: `reg.voipbin.test`) |
 | `HOST_EXTERNAL_IP` | Host's LAN IP (auto-detected); web-facing domains (api/admin/meet/talk.voipbin.test) resolve here, Docker's published host ports route to the right service |
 | `KAMAILIO_EXTERNAL_IP` | Kamailio's dedicated external IP for SIP signaling (auto-generated, MUST differ from host) |
 | `RTPENGINE_EXTERNAL_IP` | RTPEngine's dedicated external IP for RTP media (auto-generated) |
@@ -684,7 +684,7 @@ Key variables:
 | `API_URL` | API endpoint URL for admin/talk (default: `https://api.voipbin.test:8443/`) |
 | `WEBSOCKET_URL` | WebSocket URL for admin/talk (default: `wss://api.voipbin.test:8443/v1.0/ws`) |
 | `REGISTRAR_URL` | SIP registrar WebSocket URL for talk (default: `wss://sip.voipbin.test:5066`) |
-| `REGISTRAR_DOMAIN` | SIP registrar domain for admin/talk (default: `registrar.voipbin.test`) |
+| `REGISTRAR_DOMAIN` | SIP registrar domain for admin/talk (default: `reg.voipbin.test`) |
 | `CONFERENCE_URL` | Conference WebSocket URL for meet (default: `wss://conference.voipbin.test`) |
 | `CONFERENCE_DOMAIN` | Conference domain for meet (default: `conference.voipbin.test`) |
 
@@ -745,7 +745,7 @@ internal IP hop.
 
 | pstn.voipbin.test | KAMAILIO_EXTERNAL_IP | PSTN gateway |
 | trunk.voipbin.test | KAMAILIO_EXTERNAL_IP | SIP trunking |
-| *.registrar.voipbin.test | KAMAILIO_EXTERNAL_IP | SIP registration |
+| *.reg.voipbin.test | KAMAILIO_EXTERNAL_IP | SIP registration |
 
 **External IP Architecture:**
 ```
@@ -1184,14 +1184,14 @@ curl -sk -X GET https://localhost:8443/v1.0/customer \
 All SIP requests from external clients must use the correct domain for Kamailio routing:
 
 ```
-{customer_id}.registrar.voipbin.test
+{customer_id}.reg.voipbin.test
 ```
 
-Example: `9e75d9a8-c289-4104-9ea6-8f6e238501f4.registrar.voipbin.test`
+Example: `9e75d9a8-c289-4104-9ea6-8f6e238501f4.reg.voipbin.test`
 
-**Important**: Configure `DOMAIN_NAME_EXTENSION=registrar.voipbin.test` in `.env` for correct domain format. The registrar-manager uses this to generate the full domain `{customer_id}.registrar.voipbin.test`.
+**Important**: Configure `DOMAIN_NAME_EXTENSION=reg.voipbin.test` in `.env` for correct domain format. The registrar-manager uses this to generate the full domain `{customer_id}.reg.voipbin.test`.
 
-**Troubleshooting**: If extensions are created with wrong domain (e.g., `.voipbin.test` instead of `.registrar.voipbin.test`):
+**Troubleshooting**: If extensions are created with wrong domain (e.g., `.voipbin.test` instead of `.reg.voipbin.test`):
 1. Check for shell environment variables overriding `.env`: `env | grep DOMAIN_NAME`
 2. Unset any conflicting vars: `unset DOMAIN_NAME_EXTENSION DOMAIN_NAME_TRUNK`
 3. Verify docker compose sees correct values: `docker compose config | grep DOMAIN`
@@ -1284,7 +1284,7 @@ python3 scripts/test_call.py
 External SIP Client
     ↓
 Kamailio (192.168.45.152:5060)
-    ↓ filters by domain: {customer_id}.registrar.voipbin.test
+    ↓ filters by domain: {customer_id}.reg.voipbin.test
 Asterisk Registrar (5082) - for REGISTER
 Asterisk Call (5080) - for INVITE
     ↓
