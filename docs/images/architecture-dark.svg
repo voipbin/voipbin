@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 510" width="800" height="510" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" role="img" aria-labelledby="arch-title arch-desc">
+<title id="arch-title">VoIPBin architecture</title>
+<desc id="arch-desc">The web apps (Admin Console, Talk, Meet) and your code (REST API, event WebSocket) reach the API gateway (bin-api-manager). The gateway talks to the Go services over RabbitMQ. The Go services, alongside the AI voice pipeline that connects to your speech and LLM providers, exchange control and events with the SIP and media layer (Kamailio, Asterisk, RTPEngine) and use MySQL, Redis, PostgreSQL, and ClickHouse. Voice endpoints (SIP phones, carrier trunks, and the WebRTC audio of Talk and Meet) connect directly to the SIP and media layer, not through the API gateway.</desc>
+<defs><marker id="ae" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9198a1"/></marker><marker id="as" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="#9198a1"/></marker></defs>
+<rect x="20" y="16" width="240" height="84" rx="8" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/>
+<text x="140.0" y="42" text-anchor="middle" font-size="15" font-weight="600" fill="#f0f6fc">Web apps</text>
+<text x="140.0" y="64" text-anchor="middle" font-size="13" fill="#9198a1">Admin Console · Talk · Meet</text>
+<rect x="280" y="16" width="240" height="84" rx="8" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/>
+<text x="400.0" y="42" text-anchor="middle" font-size="15" font-weight="600" fill="#f0f6fc">Your code</text>
+<text x="400.0" y="64" text-anchor="middle" font-size="13" fill="#9198a1">REST API · event WebSocket</text>
+<rect x="560" y="16" width="220" height="84" rx="8" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/>
+<text x="670.0" y="42" text-anchor="middle" font-size="15" font-weight="600" fill="#f0f6fc">Voice endpoints</text>
+<text x="670.0" y="64" text-anchor="middle" font-size="13" fill="#9198a1">SIP phones · carrier trunks</text>
+<text x="670.0" y="83" text-anchor="middle" font-size="13" fill="#9198a1">WebRTC audio (Talk, Meet)</text>
+<line x1="140" y1="100" x2="140" y2="144" stroke="#9198a1" stroke-width="1.5" marker-end="url(#ae)"/>
+<line x1="400" y1="100" x2="400" y2="144" stroke="#9198a1" stroke-width="1.5" marker-end="url(#ae)"/>
+<rect x="20" y="146" width="500" height="62" rx="8" fill="#1c1c3a" stroke="#9b9bff" stroke-width="1.5"/>
+<text x="270.0" y="172" text-anchor="middle" font-size="15" font-weight="600" fill="#f0f6fc">API gateway</text>
+<text x="270.0" y="194" text-anchor="middle" font-size="13" fill="#9198a1">bin-api-manager</text>
+<line x1="270" y1="208" x2="270" y2="254" stroke="#9198a1" stroke-width="1.5" marker-end="url(#ae)" marker-start="url(#as)"/>
+<text x="280" y="236" text-anchor="start" font-size="12" fill="#9198a1">RabbitMQ</text>
+<rect x="20" y="256" width="500" height="125" rx="8" fill="#1c1c3a" stroke="#9b9bff" stroke-width="1.5"/>
+<text x="270.0" y="282" text-anchor="middle" font-size="15" font-weight="600" fill="#f0f6fc">Go services</text>
+<text x="270.0" y="304" text-anchor="middle" font-size="13" fill="#9198a1">calls · flows · AI · conversations · messages · email · web chat</text>
+<text x="270.0" y="323" text-anchor="middle" font-size="13" fill="#9198a1">queues · campaigns · agents · contacts · conferences</text>
+<text x="270.0" y="342" text-anchor="middle" font-size="13" fill="#9198a1">numbers · billing · storage · webhooks · timelines</text>
+<text x="270.0" y="361" text-anchor="middle" font-size="13" fill="#9198a1">plus the AI voice pipeline (to your speech and LLM providers)</text>
+<line x1="670" y1="100" x2="670" y2="418" stroke="#9198a1" stroke-width="1.5" marker-end="url(#ae)" marker-start="url(#as)"/>
+<text x="680" y="250" text-anchor="start" font-size="12" fill="#9198a1">SIP and media,</text>
+<text x="680" y="266" font-size="12" fill="#9198a1">not through</text><text x="680" y="282" font-size="12" fill="#9198a1">the API gateway</text>
+<line x1="140" y1="381" x2="140" y2="418" stroke="#9198a1" stroke-width="1.5" marker-end="url(#ae)" marker-start="url(#as)"/>
+<line x1="430" y1="381" x2="430" y2="418" stroke="#9198a1" stroke-width="1.5" marker-end="url(#ae)" marker-start="url(#as)"/>
+<text x="440" y="404" text-anchor="start" font-size="12" fill="#9198a1">control and events</text>
+<rect x="20" y="420" width="240" height="74" rx="8" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/>
+<text x="140.0" y="446" text-anchor="middle" font-size="15" font-weight="600" fill="#f0f6fc">Data</text>
+<text x="140.0" y="468" text-anchor="middle" font-size="13" fill="#9198a1">MySQL · Redis</text>
+<text x="140.0" y="487" text-anchor="middle" font-size="13" fill="#9198a1">PostgreSQL · ClickHouse</text>
+<rect x="280" y="420" width="500" height="74" rx="8" fill="#151b23" stroke="#3d444d" stroke-width="1.5"/>
+<text x="530.0" y="446" text-anchor="middle" font-size="15" font-weight="600" fill="#f0f6fc">SIP and media</text>
+<text x="530.0" y="468" text-anchor="middle" font-size="13" fill="#9198a1">Kamailio (signaling) · Asterisk (call and conference media)</text>
+<text x="530.0" y="487" text-anchor="middle" font-size="13" fill="#9198a1">RTPEngine (media relay, including WebRTC)</text>
+</svg>
