@@ -152,9 +152,11 @@ Outbound PSTN calls and phone number purchases require an identity-verified cust
 </p>
 
 <p align="center">
+  <img src="docs/images/meet.gif" alt="Meet with sample data: a browser voice call with the participant avatar, the speaking indicator, and the mute control" width="800" />
+  <br />
   <b>Meet</b>
   <br />
-  <sub>Browser-based audio conferencing. Try it at <a href="https://meet.voipbin.net">meet.voipbin.net</a>.</sub>
+  <sub>Browser-based audio conferencing.<br />Shown with sample data: a voice call with the mute control.</sub>
 </p>
 
 ## What you get
