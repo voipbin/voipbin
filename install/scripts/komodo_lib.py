@@ -94,7 +94,7 @@ ENV_HOST_ONLY = (
 # Container keys that init.sh always writes non-empty:
 # (keys init.sh writes into .env) & (compose "${KEY" references)
 #   - the five host-only keys - keys whose literal value in init.sh is empty.
-# 47 keys; the four certificate keys may be empty in external mode (see
+# 48 keys; the four certificate keys may be empty in external mode (see
 # required_vars_missing). A unit test pins this tuple to init.sh and compose.
 KOMODO_REQUIRED_VARS = (
     "AI_CONFIG_ENCRYPTION_KEYS",
@@ -128,6 +128,7 @@ KOMODO_REQUIRED_VARS = (
     "HOST_EXTERNAL_IP",
     "JWT_KEY",
     "KAMAILIO_EXTERNAL_IP",
+    "KAMAILIO_PROBE_TOKEN",
     "MCP_SECRET_ENCRYPTION_KEYS",
     "MESSAGE_CONFIG_ENCRYPTION_KEYS",
     "MYSQL_ROOT_PASSWORD",

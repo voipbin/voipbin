@@ -408,7 +408,7 @@ EOF
     assert_file_contains "$SCRIPTS_DIR/setup-dns.sh" "meet.voipbin.test"
     assert_file_contains "$SCRIPTS_DIR/setup-dns.sh" "talk.voipbin.test"
     assert_file_contains "$SCRIPTS_DIR/setup-dns.sh" "sip.voipbin.test"
-    assert_file_contains "$SCRIPTS_DIR/setup-dns.sh" "registrar.voipbin.test"
+    assert_file_contains "$SCRIPTS_DIR/setup-dns.sh" "reg.voipbin.test"
 }
 
 @test "test_dns uses dig or nslookup for resolution" {

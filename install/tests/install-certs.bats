@@ -33,9 +33,9 @@ make_cert() {
         "$@" 2>/dev/null
 }
 
-# Wildcard fixture covering every required name incl. *.registrar
+# Wildcard fixture covering every required name incl. *.reg
 make_wildcard_cert() {
-    make_cert wildcard "DNS:example.com,DNS:*.example.com,DNS:*.registrar.example.com"
+    make_cert wildcard "DNS:example.com,DNS:*.example.com,DNS:*.reg.example.com"
 }
 
 make_env_fixture() {
@@ -53,7 +53,7 @@ make_env_fixture() {
 # Validation (design §2.6 step 1)
 # =============================================================================
 
-@test "check-only passes a wildcard cert covering all names (no registrar warning)" {
+@test "check-only passes a wildcard cert covering all names (no reg warning)" {
     make_wildcard_cert
 
     run bash "$SCRIPTS_DIR/install-certs.sh" --check-only --domain example.com \
@@ -61,7 +61,7 @@ make_env_fixture() {
 
     [[ "$status" -eq 0 ]]
     [[ "$output" == *'SAN covers all required names'* ]]
-    [[ "$output" != *'does not cover *.registrar.example.com'* ]]
+    [[ "$output" != *'does not cover *.reg.example.com'* ]]
     local last_line
     last_line=$(echo "$output" | tail -1)
     [[ "$last_line" =~ ^VOIPBIN_CERTS:\ status=ok\ domain=example\.com ]]
@@ -70,7 +70,7 @@ make_env_fixture() {
 
 @test "non-wildcard cert missing one required name hard-fails listing it" {
     # sip-service.example.com deliberately missing
-    make_cert partial "DNS:api.example.com,DNS:sip.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:registrar.example.com"
+    make_cert partial "DNS:api.example.com,DNS:sip.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:reg.example.com"
 
     run bash "$SCRIPTS_DIR/install-certs.sh" --check-only --domain example.com \
         "$FIXTURES/partial.pem" "$FIXTURES/partial.key"
@@ -82,7 +82,7 @@ make_env_fixture() {
 }
 
 @test "expired cert warns but does not fail validation" {
-    make_cert expired "DNS:example.com,DNS:*.example.com,DNS:*.registrar.example.com" \
+    make_cert expired "DNS:example.com,DNS:*.example.com,DNS:*.reg.example.com" \
         -not_before 20250101000000Z -not_after 20250201000000Z
 
     run bash "$SCRIPTS_DIR/install-certs.sh" --check-only --domain example.com \
@@ -93,14 +93,14 @@ make_env_fixture() {
     [[ "$output" == *'VOIPBIN_CERTS: status=ok'* ]]
 }
 
-@test "cert covering the six names but not *.registrar warns about direct-realm devices" {
-    make_cert noreg "DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:registrar.example.com"
+@test "cert covering the six names but not *.reg warns about direct-realm devices" {
+    make_cert noreg "DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:reg.example.com"
 
     run bash "$SCRIPTS_DIR/install-certs.sh" --check-only --domain example.com \
         "$FIXTURES/noreg.pem" "$FIXTURES/noreg.key"
 
     [[ "$status" -eq 0 ]]
-    [[ "$output" == *'does not cover *.registrar.example.com'* ]]
+    [[ "$output" == *'does not cover *.reg.example.com'* ]]
     [[ "$output" == *'outbound proxy sip.example.com are unaffected'* ]]
 }
 
@@ -115,7 +115,7 @@ make_env_fixture() {
 }
 
 @test "--web-reverse-proxy hard-fails a cert covering only the base six names" {
-    make_cert base_six "DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:registrar.example.com"
+    make_cert base_six "DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:reg.example.com"
 
     run bash "$SCRIPTS_DIR/install-certs.sh" --check-only --domain example.com --web-reverse-proxy \
         "$FIXTURES/base_six.pem" "$FIXTURES/base_six.key"
@@ -129,7 +129,7 @@ make_env_fixture() {
 
 @test "without --web-reverse-proxy, admin/meet/talk coverage is never checked" {
     # Same base-six-only cert as above, but the flag is omitted this time.
-    make_cert base_six_noflag "DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:registrar.example.com"
+    make_cert base_six_noflag "DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:reg.example.com"
 
     run bash "$SCRIPTS_DIR/install-certs.sh" --check-only --domain example.com \
         "$FIXTURES/base_six_noflag.pem" "$FIXTURES/base_six_noflag.key"
@@ -141,7 +141,7 @@ make_env_fixture() {
 @test "--web-reverse-proxy is inferred from WEB_REVERSE_PROXY=true in .env when the flag is omitted" {
     # Simulates a standalone re-run (e.g. certbot --deploy-hook renewal)
     # against an existing install that has WEB_REVERSE_PROXY=true.
-    make_cert base_six_env "DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:registrar.example.com"
+    make_cert base_six_env "DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:reg.example.com"
     create_env_file \
         "DOMAIN_MODE=external" \
         "BASE_DOMAIN=example.com" \
@@ -194,7 +194,7 @@ make_env_fixture() {
     [[ -f "$CERTS_DIR/api/cert.pem" ]]
     [[ -f "$CERTS_DIR/api/privkey.pem" ]]
     [[ "$(/usr/bin/stat -c '%a' "$CERTS_DIR/api/privkey.pem")" == "600" ]]
-    for name in registrar conference sip sip-service trunk; do
+    for name in reg conference sip sip-service trunk; do
         [[ -f "$CERTS_DIR/$name.example.com/fullchain.pem" ]]
         [[ -f "$CERTS_DIR/$name.example.com/privkey.pem" ]]
         [[ "$(/usr/bin/stat -c '%a' "$CERTS_DIR/$name.example.com/privkey.pem")" == "600" ]]

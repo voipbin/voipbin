@@ -46,7 +46,7 @@ KOMODO_VALUE_MAX=10000
 # The six first-level names the certificate is installed for (design §2.6):
 # a non-wildcard cert missing any of these is a hard fail — kamailio would
 # otherwise fail TLS silently at runtime.
-REQUIRED_NAMES=(api sip sip-service conference trunk registrar)
+REQUIRED_NAMES=(api sip sip-service conference trunk reg)
 
 # =============================================================================
 # Result line + exit helpers (design §2.2 pattern, shared with init.sh)
@@ -203,7 +203,7 @@ get_cert_sans() {
 
 # san_covers_name <name> <san-list> — exact match, or a wildcard on the
 # name's immediate parent domain (*.example.com covers api.example.com but
-# NOT x.registrar.example.com).
+# NOT x.reg.example.com).
 san_covers_name() {
     local name="$1"
     local sans="$2"
@@ -252,7 +252,7 @@ validate_cert() {
         log_error "Use a wildcard certificate for *.$d (see the external-mode runbook)."
         die 1 "certificate does not cover required names: ${missing[*]}"
     fi
-    log_info "  SAN covers all required names (api/sip/sip-service/conference/trunk/registrar).$d"
+    log_info "  SAN covers all required names (api/sip/sip-service/conference/trunk/reg).$d"
 
     # VOIP-1325: the Caddy reverse proxy additionally terminates TLS for
     # admin/meet/talk on the shared host IP — only enforced when it's active,
@@ -283,11 +283,11 @@ validate_cert() {
         log_info "  Certificate valid until: $CERT_EXPIRES"
     fi
 
-    # *.registrar.<d> is needed only by SIP devices that resolve the realm
+    # *.reg.<d> is needed only by SIP devices that resolve the realm
     # domain directly instead of using the outbound proxy sip.<d>.
-    if ! echo "$sans" | grep -qxF "*.registrar.${d}"; then
-        log_warn "  Certificate does not cover *.registrar.$d"
-        log_warn "  SIP devices resolving {customer_id}.registrar.$d directly will fail TLS;"
+    if ! echo "$sans" | grep -qxF "*.reg.${d}"; then
+        log_warn "  Certificate does not cover *.reg.$d"
+        log_warn "  SIP devices resolving {customer_id}.reg.$d directly will fail TLS;"
         log_warn "  devices using the outbound proxy sip.$d are unaffected."
     fi
 }
@@ -316,21 +316,21 @@ install_layout() {
     log_info "  Installed certs/api/{cert,privkey}.pem"
 
     local name dir
-    for name in registrar conference sip sip-service trunk; do
+    for name in reg conference sip sip-service trunk; do
         dir="$CERTS_DIR/${name}.${d}"
         mkdir -p "$dir"
         cp "$CERT_FILE" "$dir/fullchain.pem"
         cp "$KEY_FILE" "$dir/privkey.pem"
         chmod 600 "$dir/privkey.pem"
     done
-    log_info "  Installed certs/{registrar,conference,sip,sip-service,trunk}.$d/"
+    log_info "  Installed certs/{reg,conference,sip,sip-service,trunk}.$d/"
 
     # Ownership: a no-op when run unprivileged (files are already ours and
     # unprivileged chown fails silently); restores user ownership when run as
     # root, e.g. from a certbot --deploy-hook.
     if [[ -n "$certs_owner" ]]; then
         chown -R "$certs_owner" "$CERTS_DIR/api" 2>/dev/null || true
-        for name in registrar conference sip sip-service trunk; do
+        for name in reg conference sip sip-service trunk; do
             chown -R "$certs_owner" "$CERTS_DIR/${name}.${d}" 2>/dev/null || true
         done
     fi

@@ -779,7 +779,7 @@ make_wildcard_cert() {
     openssl req -x509 -nodes -newkey rsa:2048 \
         -keyout "$FIXTURES/wildcard.key" -out "$FIXTURES/wildcard.pem" -days 90 \
         -subj "/CN=example.com" \
-        -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.registrar.example.com" 2>/dev/null
+        -addext "subjectAltName=DNS:example.com,DNS:*.example.com,DNS:*.reg.example.com" 2>/dev/null
 }
 
 prepare_certs_run() {

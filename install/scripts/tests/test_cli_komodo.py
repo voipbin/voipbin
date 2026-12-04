@@ -948,7 +948,7 @@ def group_env_check():
           lines[-1] == "VOIPBIN_ENV: status=ok warn=0 error=0 info=%d" % (len(lines) - 1), lines[-1])
     # --- compose-only list is in sync with the compose file
     refs = K.compose_refs(INSTALL)
-    check("G6.5 compose references = template keys + the six compose-only names (no others)",
+    check("G6.5 compose references = template keys + the seven compose-only names (no others)",
           refs - set(tpl) == set(CLI.ENV_CHECK_COMPOSE_ONLY) and set(CLI.ENV_CHECK_COMPOSE_ONLY) <= refs, sorted(refs - set(tpl) ^ set(CLI.ENV_CHECK_COMPOSE_ONLY)))
     # --- MISSING: not exempt -> WARN, exit 30
     victim = "JWT_KEY"

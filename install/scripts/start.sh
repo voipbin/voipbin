@@ -206,7 +206,7 @@ setup_mkcert() {
 
         # Create cert directories
         mkdir -p "$PROJECT_DIR/certs/api"
-        for domain in registrar.voipbin.test conference.voipbin.test sip.voipbin.test sip-service.voipbin.test trunk.voipbin.test; do
+        for domain in reg.voipbin.test conference.voipbin.test sip.voipbin.test sip-service.voipbin.test trunk.voipbin.test; do
             mkdir -p "$PROJECT_DIR/certs/$domain"
             mkcert -cert-file "$PROJECT_DIR/certs/$domain/fullchain.pem" \
                    -key-file "$PROJECT_DIR/certs/$domain/privkey.pem" \
@@ -378,7 +378,7 @@ validate_env() {
 
     # Check domain configuration
     log_info "BASE_DOMAIN: ${BASE_DOMAIN:-voipbin.test}"
-    log_info "DOMAIN_NAME_EXTENSION: ${DOMAIN_NAME_EXTENSION:-registrar.voipbin.test}"
+    log_info "DOMAIN_NAME_EXTENSION: ${DOMAIN_NAME_EXTENSION:-reg.voipbin.test}"
 
     # Print warnings
     if [ ${#warnings[@]} -gt 0 ]; then
@@ -974,7 +974,7 @@ main() {
     # Summary URLs/domains derive from .env (sourced by validate_env) — a
     # hardcoded voipbin.test summary would misinform an external-mode operator.
     local base_domain="${BASE_DOMAIN:-voipbin.test}"
-    local ext_domain="${DOMAIN_NAME_EXTENSION:-registrar.voipbin.test}"
+    local ext_domain="${DOMAIN_NAME_EXTENSION:-reg.voipbin.test}"
     echo "-----------------------------------------------"
     echo "  Web Consoles"
     echo "-----------------------------------------------"

@@ -900,7 +900,7 @@ main() {
     else
         # Step 3: Generate SSL certificates for SIP/TLS
         log_step "Generating SIP TLS certificates..."
-        for domain in registrar.voipbin.test conference.voipbin.test sip.voipbin.test sip-service.voipbin.test trunk.voipbin.test; do
+        for domain in reg.voipbin.test conference.voipbin.test sip.voipbin.test sip-service.voipbin.test trunk.voipbin.test; do
             generate_cert "$domain"
         done
         echo ""
@@ -922,6 +922,17 @@ main() {
     RABBITMQ_DEFAULT_USER="voipbin"
     RABBITMQ_DEFAULT_PASS=$(generate_random_key)
     log_info "  Generated RABBITMQ_DEFAULT_PASS"
+
+    # Shared token for Kamailio's provider probe API
+    # (KAMAILIO_INTERNAL_ADDR:5060/tcp only).
+    # kamailio and kamailio-proxy both read this same value - generated
+    # once here like the other random keys in this step (JWT_KEY,
+    # MYSQL_ROOT_PASSWORD, ...), not preserved across --force-reinit the
+    # way the encryption keys above are (ensure_encryption_keys): a
+    # rotated value here only requires redeploying these two services,
+    # with no stored data that would be made unreadable by rotation.
+    KAMAILIO_PROBE_TOKEN=$(generate_random_key_short)
+    log_info "  Generated KAMAILIO_PROBE_TOKEN"
 
     # VOIP-1329: the voip-asterisk-call/-conference/-registrar images ship
     # manager.conf (AMI) and ari.conf (ARI) with a static baked-in
@@ -1159,6 +1170,7 @@ DATABASE_ASTERISK_USERNAME=$DATABASE_ASTERISK_USERNAME
 DATABASE_ASTERISK_PASSWORD=$DATABASE_ASTERISK_PASSWORD
 RABBITMQ_DEFAULT_USER=$RABBITMQ_DEFAULT_USER
 RABBITMQ_DEFAULT_PASS=$RABBITMQ_DEFAULT_PASS
+KAMAILIO_PROBE_TOKEN=$KAMAILIO_PROBE_TOKEN
 AMI_USERNAME=$AMI_USERNAME
 AMI_PASSWORD=$AMI_PASSWORD
 POSTGRES_PASSWORD=$POSTGRES_PASSWORD

@@ -45,7 +45,7 @@ def default_server():
 
 
 def default_domain_ext():
-    return read_env_var("DOMAIN_NAME_EXTENSION") or "registrar.voipbin.test"
+    return read_env_var("DOMAIN_NAME_EXTENSION") or "reg.voipbin.test"
 
 
 class SIPSoftphone:

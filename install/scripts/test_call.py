@@ -44,7 +44,7 @@ SIP_PORT = 5060
 # Set VOIPBIN_CUSTOMER_ID to the customer created by setup_test_customer.sh
 CUSTOMER_ID = os.environ.get("VOIPBIN_CUSTOMER_ID", "904a4f3b-d72e-48d4-9d9f-1e06968917c5")
 DOMAIN_NAME_EXTENSION = os.environ.get("VOIPBIN_DOMAIN_NAME_EXTENSION") or (
-    read_env_var("DOMAIN_NAME_EXTENSION") or "registrar.voipbin.test"
+    read_env_var("DOMAIN_NAME_EXTENSION") or "reg.voipbin.test"
 )
 DOMAIN = f"{CUSTOMER_ID}.{DOMAIN_NAME_EXTENSION}"
 

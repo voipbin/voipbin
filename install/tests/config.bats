@@ -67,6 +67,20 @@ teardown() {
     assert_file_contains "$PROJECT_ROOT/docker-compose.yml.dist" "  kamailio:"
 }
 
+@test "docker-compose.yml.dist defines kamailio-proxy and shares one probe token with kamailio" {
+    f="$PROJECT_ROOT/docker-compose.yml.dist"
+    assert_file_contains "$f" "  kamailio-proxy:"
+    assert_file_contains "$f" 'KAMAILIO_PROBE_TOKEN=${KAMAILIO_PROBE_TOKEN}'
+    assert_file_contains "$f" 'PROVIDER_PROBE_TOKEN=${KAMAILIO_PROBE_TOKEN}'
+    assert_file_contains "$f" 'KAMAILIO_PROBE_URL=${KAMAILIO_PROBE_URL:-http://10.100.0.200:5060}'
+}
+
+@test "versions.lock.dist and docker-compose.yml.dist pin the same kamailio-proxy image" {
+    lock="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['images']['voipbin/voip-kamailio-proxy'])" "$PROJECT_ROOT/versions.lock.dist")"
+    [[ "$lock" =~ ^sha256:[0-9a-f]{64}$ ]]
+    assert_file_contains "$PROJECT_ROOT/docker-compose.yml.dist" "image: voipbin/voip-kamailio-proxy@$lock"
+}
+
 @test "docker-compose.yml.dist defines api-manager service" {
     assert_file_contains "$PROJECT_ROOT/docker-compose.yml.dist" "  api-manager:"
 }

@@ -226,8 +226,8 @@ test_dns() {
         "talk.voipbin.test:$host_ip"
         "sip.voipbin.test:$kamailio_ip"
         "pstn.voipbin.test:$kamailio_ip"
-        "registrar.voipbin.test:$kamailio_ip"
-        "test.registrar.voipbin.test:$kamailio_ip"
+        "reg.voipbin.test:$kamailio_ip"
+        "test.reg.voipbin.test:$kamailio_ip"
     )
 
     local all_ok=true
@@ -296,7 +296,7 @@ show_status() {
     echo ""
     echo "Test with:"
     echo "  dig voipbin.test"
-    echo "  ping registrar.voipbin.test"
+    echo "  ping reg.voipbin.test"
     echo ""
     echo "To remove this configuration:"
     echo "  sudo $0 --uninstall"

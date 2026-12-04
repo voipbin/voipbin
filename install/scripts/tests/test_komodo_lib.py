@@ -583,8 +583,8 @@ refs = K.compose_refs(INSTALL)
 derived = sorted(k for k in init_keys if k in refs and k not in K.ENV_HOST_ONLY and init_keys[k] != "")
 check("G3 KOMODO_REQUIRED_VARS equals the init.sh and compose derivation", sorted(K.KOMODO_REQUIRED_VARS) == derived,
       str(set(derived) ^ set(K.KOMODO_REQUIRED_VARS)))
-check("G3 47 required keys (internal), 43 without the four certificate keys (external)",
-      len(K.KOMODO_REQUIRED_VARS) == 47 and len(set(K.KOMODO_REQUIRED_VARS) - set(K.CERT_KEYS)) == 43)
+check("G3 48 required keys (internal), 44 without the four certificate keys (external)",
+      len(K.KOMODO_REQUIRED_VARS) == 48 and len(set(K.KOMODO_REQUIRED_VARS) - set(K.CERT_KEYS)) == 44)
 check("G3 the nine host-written keys are all required and in init.sh",
       len(K.ENV_HOST_WRITTEN) == 9 and set(K.ENV_HOST_WRITTEN) <= set(K.KOMODO_REQUIRED_VARS) and set(K.ENV_HOST_WRITTEN) <= set(init_keys))
 check("G3 host-only keys are not compose references", not (set(K.ENV_HOST_ONLY) & refs))
@@ -1427,8 +1427,8 @@ check("G16f marker present with .env still holding keys: no strip, no import", r
 # external mode: certificate keys empty
 p = provision_case(external=True)
 rv, out, err = run(K.provision, p)
-check("G16g external mode with empty certificate keys passes through to the marker (43 Variables)",
-      rv == 0 and K.mode(p) == "adopted" and len(vars_of()) == 43 and not (set(K.CERT_KEYS) & set(vars_of())), (rv, len(vars_of()), err))
+check("G16g external mode with empty certificate keys passes through to the marker (44 Variables)",
+      rv == 0 and K.mode(p) == "adopted" and len(vars_of()) == 44 and not (set(K.CERT_KEYS) & set(vars_of())), (rv, len(vars_of()), err))
 ext_env = env_without_container_keys().replace("DOMAIN_MODE=internal", "DOMAIN_MODE=external")
 ext_vals = dict((k, v) for k, v in all_vals.items() if k not in K.CERT_KEYS)
 p = provision_case(env=ext_env, variables=ext_vals)

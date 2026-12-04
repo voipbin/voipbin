@@ -111,7 +111,7 @@ make_internal_env() {
         "BASE_DOMAIN=voipbin.test" \
         "HOST_EXTERNAL_IP=192.168.1.100" \
         "KAMAILIO_EXTERNAL_IP=192.168.1.108" \
-        "DOMAIN_NAME_EXTENSION=registrar.voipbin.test"
+        "DOMAIN_NAME_EXTENSION=reg.voipbin.test"
 }
 
 # $1: compose ps rows (Name<TAB>Status, \n separated, printf format)
@@ -123,7 +123,7 @@ if [[ "$1" == "compose" && "$2" == "config" ]]; then printf "db\nredis\ncall-man
 if [[ "$1" == "compose" && "$2" == "ps" && "$*" == *"--status running"* ]]; then for i in $(seq 1 '"$running"'); do echo "id$i"; done; exit 0; fi
 if [[ "$1" == "compose" && "$2" == "ps" ]]; then printf "'"$rows"'"; exit 0; fi
 if [[ "$1" == "inspect" && "$*" == *"State.Health"* ]]; then printf "%s\n" "'"$probe"'"; exit 0; fi
-if [[ "$1" == "inspect" ]]; then echo "DOMAIN_NAME_EXTENSION=registrar.voipbin.test"; exit 0; fi
+if [[ "$1" == "inspect" ]]; then echo "DOMAIN_NAME_EXTENSION=reg.voipbin.test"; exit 0; fi
 if [[ "$1" == "logs" ]]; then printf "%s\n" "'"$logs"'"; exit 0; fi
 exit 1'
     mock_command_script "curl" 'if [[ "$*" == *"-w"* ]]; then echo -n "200"; fi; exit 0'

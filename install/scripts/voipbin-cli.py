@@ -2271,7 +2271,7 @@ ENV_CHECK_EXEMPT = (
 # Names compose references that are internal values, not user settings.
 ENV_CHECK_COMPOSE_ONLY = (
     "ASTERISK_CALL_ID", "ASTERISK_CONF_ID", "ASTERISK_REGISTRAR_ID",
-    "POD_IP", "RTPENGINE_LISTEN_NG", "STORAGE_JWT_KEY",
+    "POD_IP", "RTPENGINE_LISTEN_NG", "STORAGE_JWT_KEY", "KAMAILIO_PROBE_URL",
 )
 # start.sh validate_env rejects these when absent or empty.
 ENV_CHECK_EMPTY_ERROR = ("API_SSL_CERT_BASE64", "API_SSL_PRIVKEY_BASE64")
@@ -3738,7 +3738,7 @@ class VoIPBinCLI:
         print(f"    {'sip-service.' + base_domain:<34}SIP proxy (alias)")
         print(f"    {'pstn.' + base_domain:<34}PSTN gateway")
         print(f"    {'trunk.' + base_domain:<34}SIP trunking")
-        print(f"    {'*.registrar.' + base_domain:<34}SIP registration")
+        print(f"    {'*.reg.' + base_domain:<34}SIP registration")
 
         print(f"\n  Run 'dns list' for full domain reference.")
         print()
@@ -5742,8 +5742,8 @@ Type 'registrar <subcommand> help' for more details.
             (f"conference.{d}", kamailio_ip, "SIP surface"),
             (f"trunk.{d}", kamailio_ip, "SIP trunking"),
             (f"pstn.{d}", kamailio_ip, "PSTN gateway"),
-            (f"registrar.{d}", kamailio_ip, "Apex registrar name (not covered by the wildcard)"),
-            (f"*.registrar.{d}", kamailio_ip, "Per-customer SIP realm resolution"),
+            (f"reg.{d}", kamailio_ip, "Apex reg name (not covered by the wildcard)"),
+            (f"*.reg.{d}", kamailio_ip, "Per-customer SIP realm resolution"),
         ]
         for record, target, purpose in rows:
             print(f"  {record:<28} {'A':<6} {target:<18} {purpose}")
@@ -5810,7 +5810,7 @@ Type 'registrar <subcommand> help' for more details.
             ("talk.voipbin.test", host_ip, "Talk (:3005)"),
             ("sip.voipbin.test", kamailio_ip, "SIP (Kamailio)"),
             ("pstn.voipbin.test", kamailio_ip, "SIP (Kamailio)"),
-            ("test.registrar.voipbin.test", kamailio_ip, "SIP (Kamailio)"),
+            ("test.reg.voipbin.test", kamailio_ip, "SIP (Kamailio)"),
         ]
 
         for domain, expected, desc in test_domains:
@@ -5865,8 +5865,8 @@ Type 'registrar <subcommand> help' for more details.
   {'sip-service.voipbin.test':<35} {'5060':<8} SIP proxy (alias)
   {'pstn.voipbin.test':<35} {'5060':<8} PSTN gateway
   {'trunk.voipbin.test':<35} {'5060':<8} SIP trunking
-  {'*.registrar.voipbin.test':<35} {'5060':<8} SIP registration
-                                             (e.g., {{customer_id}}.registrar.voipbin.test)
+  {'*.reg.voipbin.test':<35} {'5060':<8} SIP registration
+                                             (e.g., {{customer_id}}.reg.voipbin.test)
 
 {bold('Internal Services')} (Docker bridge network)
 {'-' * 70}
@@ -5878,8 +5878,8 @@ Type 'registrar <subcommand> help' for more details.
 
 {bold('Example SIP URIs')}
 {'-' * 70}
-  Extension registration:  sip:1000@{{customer_id}}.registrar.voipbin.test
-  Extension call:          sip:2000@{{customer_id}}.registrar.voipbin.test
+  Extension registration:  sip:1000@{{customer_id}}.reg.voipbin.test
+  Extension call:          sip:2000@{{customer_id}}.reg.voipbin.test
   PSTN call:               sip:+15551234567@pstn.voipbin.test
 
 {bold('DNS Commands')}
@@ -5960,16 +5960,16 @@ Type 'registrar <subcommand> help' for more details.
             "sip-service.voipbin.test",
             "pstn.voipbin.test",
             "trunk.voipbin.test",
-            "registrar.voipbin.test",
-            f"{customer_id[:8]}...registrar.voipbin.test",  # Shortened for display
+            "reg.voipbin.test",
+            f"{customer_id[:8]}...reg.voipbin.test",  # Shortened for display
         ]
         sip_domains_full = [
             "sip.voipbin.test",
             "sip-service.voipbin.test",
             "pstn.voipbin.test",
             "trunk.voipbin.test",
-            "registrar.voipbin.test",
-            f"{customer_id}.registrar.voipbin.test",
+            "reg.voipbin.test",
+            f"{customer_id}.reg.voipbin.test",
         ]
 
         for i, domain in enumerate(sip_domains_full):

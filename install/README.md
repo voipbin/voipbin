@@ -626,7 +626,7 @@ A new install made with `sudo ./voipbin install` deploys through [Komodo](https:
 
 **What it does for you**
 
-- The container variables of the main stack (47 of them, including the keys, passwords and certificates that `init.sh` generates) are stored as Komodo Variables, and the stack reads them from `.env.komodo`. `.env` keeps only the host-side values (for example the ones the host scripts read) and the empty ones.
+- The container variables of the main stack (48 of them, including the keys, passwords and certificates that `init.sh` generates) are stored as Komodo Variables, and the stack reads them from `.env.komodo`. `.env` keeps only the host-side values (for example the ones the host scripts read) and the empty ones.
 - Writes that used to edit `.env` in place (IP changes, certificate renewal with `install-certs.sh`, `setup-dns.sh --regenerate`) now update the Komodo Variable first and then the copy `.env.komodo`. A Variable is limited to 10,000 characters; a longer certificate chain is refused before anything is written.
 - `sudo ./voipbin doctor` fails when Komodo (core, database, authentication, agent, stack) is not healthy, like it does for the database, Redis and RabbitMQ; `sudo ./voipbin status` shows the same parts as a status list, and the check after `update all` counts a failed Komodo as a failed verification. `sudo ./voipbin komodo health` prints a one-line summary of the core, database, authentication, agent and stack state.
 - `sudo ./voipbin env check` compares `.env` (and `.env.komodo`) with `.env.template` and lists the names of keys that are missing, unknown, empty or overridden, then a `VOIPBIN_ENV:` summary line. It only reports: it never prints a value and changes nothing. Exit code 0 means nothing to fix, 30 warnings or errors, 2 a file cannot be read.
@@ -852,8 +852,8 @@ domain, and the targets with your actual IPs):
 | `conference.example.com` | A | Kamailio external IP | SIP surface |
 | `trunk.example.com` | A | Kamailio external IP | SIP trunking |
 | `pstn.example.com` | A | Kamailio external IP | PSTN gateway |
-| `registrar.example.com` | A | Kamailio external IP | Apex registrar name. Passed to the web clients as `REGISTRAR_DOMAIN` and **not** covered by the wildcard below |
-| `*.registrar.example.com` | A | Kamailio external IP | Per-customer SIP realm resolution (devices resolving the realm domain directly) |
+| `reg.example.com` | A | Kamailio external IP | Apex reg name. Passed to the web clients as `REGISTRAR_DOMAIN` and **not** covered by the wildcard below |
+| `*.reg.example.com` | A | Kamailio external IP | Per-customer SIP realm resolution (devices resolving the realm domain directly) |
 
 TTL guidance: a short TTL (300s or less) while setting up makes mistakes
 cheap to fix; raise it once `check-install.sh` passes.
@@ -874,15 +874,15 @@ domain and IPs substituted.
 
 VoIPBin installs whatever certificate you bring (`--tls byo`). The
 certificate must cover `api.`, `sip.`, `sip-service.`, `conference.`,
-`trunk.`, and `registrar.` of your domain; a wildcard covers all six.
-`*.registrar.example.com` is additionally recommended for SIP devices that
+`trunk.`, and `reg.` of your domain; a wildcard covers all six.
+`*.reg.example.com` is additionally recommended for SIP devices that
 resolve the realm domain directly.
 
 A wildcard requires the DNS-01 challenge (HTTP-01 cannot issue wildcards):
 
 ```bash
 certbot certonly --preferred-challenges dns --manual \
-  -d example.com -d '*.example.com' -d '*.registrar.example.com'
+  -d example.com -d '*.example.com' -d '*.reg.example.com'
 ```
 
 DNS-provider certbot plugins (for example `certbot-dns-cloudflare` and
@@ -1013,7 +1013,7 @@ Requirements and notes:
 ### Changing mode or domain later
 
 The base domain is baked into database state (extension SIP realms are
-`{customer_id}.registrar.<domain>`), so `init.sh` refuses a mode or domain
+`{customer_id}.reg.<domain>`), so `init.sh` refuses a mode or domain
 switch on an existing install. Two supported escape hatches:
 
 1. **Full reset** (demo installs): `./scripts/clean.sh --volumes --purge`
@@ -1305,7 +1305,7 @@ mkcert -install
 VoIPBin uses the `.voipbin.test` domain (based on IANA reserved `.test` TLD per RFC 2606) instead of `localhost` for several critical reasons:
 
 - **SIP Routing**: Kamailio routes calls based on domain names
-- **Multi-tenant Support**: Customer domains like `{customer_id}.registrar.voipbin.test`
+- **Multi-tenant Support**: Customer domains like `{customer_id}.reg.voipbin.test`
 - **TLS Certificates**: Valid certificates require proper domain names
 - **Browser Security**: WebRTC and secure contexts require proper hostnames
 
@@ -1318,7 +1318,7 @@ VoIPBin uses the `.voipbin.test` domain (based on IANA reserved `.test` TLD per 
 | `meet.voipbin.test` | HOST_EXTERNAL_IP | Video Conferencing (port 3004) |
 | `talk.voipbin.test` | HOST_EXTERNAL_IP | Voice Client (port 3005) |
 | `sip.voipbin.test` | KAMAILIO_EXTERNAL_IP | SIP Proxy (port 5060) |
-| `*.registrar.voipbin.test` | KAMAILIO_EXTERNAL_IP | SIP Registration |
+| `*.reg.voipbin.test` | KAMAILIO_EXTERNAL_IP | SIP Registration |
 | `trunk.voipbin.test` | KAMAILIO_EXTERNAL_IP | SIP Trunking |
 | `pstn.voipbin.test` | KAMAILIO_EXTERNAL_IP | PSTN Gateway |
 
@@ -1410,7 +1410,7 @@ SIP phones and softphones on your network can use the install's DNS:
 
 1. Find your host IP: `sudo ./voipbin network status` (look for `Host IP`)
 2. Configure your SIP device's DNS server to point to the host IP
-3. Register to: `sip.voipbin.test` or `{customer_id}.registrar.voipbin.test`
+3. Register to: `sip.voipbin.test` or `{customer_id}.reg.voipbin.test`
 
 ---
 
@@ -1838,7 +1838,7 @@ Configure your SIP client with:
 |---------|-------|
 | **Username** | `1000` (or 2000, 3000) |
 | **Password** | `pass1000` (or pass2000, pass3000) |
-| **Domain** | `{customer_id}.registrar.voipbin.test` |
+| **Domain** | `{customer_id}.reg.voipbin.test` |
 | **Proxy** | `sip.voipbin.test:5060` |
 
 > **Tip:** Get your customer_id with `voipbin> api get /v1.0/customer`
@@ -2075,8 +2075,8 @@ without breaking those. Add `DATABASE_ASTERISK_USERNAME=asterisk_rt` and a
 re-run `voipbin> start`.
 
 ```bash
-# Check the registrar domain format
-# Should be: {customer_id}.registrar.voipbin.test
+# Check the reg domain format
+# Should be: {customer_id}.reg.voipbin.test
 voipbin> api get /v1.0/customer
 ```
 
@@ -2163,7 +2163,7 @@ email [support@voipbin.net](mailto:support@voipbin.net).
 | `DOMAIN_SHORT_LABEL_ENABLED` | `false` | Short 4-char customer SIP domain labels instead of the full UUID (VOIP-1385). Recommended `true` for long base domains to avoid UDP-MTU SIP registration failures — see note below |
 
 > **`DOMAIN_SHORT_LABEL_ENABLED`:** a full-UUID customer label
-> (`{customer_id}.registrar.<domain>`) on a long `BASE_DOMAIN` can push SIP
+> (`{customer_id}.reg.<domain>`) on a long `BASE_DOMAIN` can push SIP
 > REGISTER messages over the UDP MTU and cause registration failures;
 > flipping this to `true` shortens new customers' realm to a 4-character
 > label instead. Left `false` here because install/'s own CLI tooling

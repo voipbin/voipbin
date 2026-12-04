@@ -91,7 +91,7 @@ INTERNAL_ENV = [
     "BASE_DOMAIN=voipbin.test",
     "HOST_EXTERNAL_IP=192.168.1.100",
     "KAMAILIO_EXTERNAL_IP=192.168.1.108",
-    "DOMAIN_NAME_EXTENSION=registrar.voipbin.test",
+    "DOMAIN_NAME_EXTENSION=reg.voipbin.test",
 ]
 
 EXTERNAL_ENV = [
@@ -101,7 +101,7 @@ EXTERNAL_ENV = [
     "BASE_DOMAIN=example.com",
     "HOST_EXTERNAL_IP=203.0.113.10",
     "KAMAILIO_EXTERNAL_IP=203.0.113.11",
-    "DOMAIN_NAME_EXTENSION=registrar.example.com",
+    "DOMAIN_NAME_EXTENSION=reg.example.com",
 ]
 
 
@@ -126,8 +126,8 @@ def test_dns_external_gate(cli_module, tmp_dir, log_path):
         assert "203.0.113.10" in out, out
         assert "sip.example.com" in out, out
         assert "203.0.113.11" in out, out
-        assert "registrar.example.com" in out, out
-        assert "*.registrar.example.com" in out, out
+        assert "reg.example.com" in out, out
+        assert "*.reg.example.com" in out, out
         # Apex registrar row exists independently of the wildcard row
         assert "not covered by the wildcard" in out, out
         # No probe or mutation ran: docker/dig/setup scripts never invoked
@@ -208,7 +208,7 @@ def test_status_urls_from_base_domain(cli_module, tmp_dir, log_path):
 
     assert "https://api.example.com:8443" in out, out
     assert "http://admin.example.com:3003" in out, out
-    assert "*.registrar.example.com" in out, out
+    assert "*.reg.example.com" in out, out
     assert "api.voipbin.test" not in out, out
     print("ok test_status_urls_from_base_domain")
 
@@ -222,7 +222,7 @@ def test_test_call_defaults_from_env(tmp_dir):
 
     mod = load_module("test_call_ext", os.path.join(SCRIPTS_DIR, "test_call.py"))
     assert mod.SIP_SERVER == "sip.example.com", mod.SIP_SERVER
-    assert mod.DOMAIN.endswith(".registrar.example.com"), mod.DOMAIN
+    assert mod.DOMAIN.endswith(".reg.example.com"), mod.DOMAIN
 
     # Explicit environment variables still win over .env derivation
     os.environ["VOIPBIN_SIP_SERVER"] = "10.0.0.5"
@@ -242,13 +242,13 @@ def test_softphone_defaults_from_env(tmp_dir):
 
     mod = load_module("softphone_ext", os.path.join(SCRIPTS_DIR, "softphone.py"))
     assert mod.default_server() == "sip.example.com", mod.default_server()
-    assert mod.default_domain_ext() == "registrar.example.com", mod.default_domain_ext()
+    assert mod.default_domain_ext() == "reg.example.com", mod.default_domain_ext()
 
     # No .env at all falls back to the historic internal defaults
     os.environ["VOIPBIN_PROJECT_DIR"] = os.path.join(tmp_dir, "empty")
     os.makedirs(os.environ["VOIPBIN_PROJECT_DIR"], exist_ok=True)
     assert mod.default_server() == "sip.voipbin.test", mod.default_server()
-    assert mod.default_domain_ext() == "registrar.voipbin.test", mod.default_domain_ext()
+    assert mod.default_domain_ext() == "reg.voipbin.test", mod.default_domain_ext()
     print("ok test_softphone_defaults_from_env")
 
 
@@ -268,11 +268,11 @@ def test_crlf_env_values_are_trimmed(cli_module, tmp_dir):
 
     sp = load_module("softphone_crlf", os.path.join(SCRIPTS_DIR, "softphone.py"))
     assert sp.default_server() == "sip.example.com", sp.default_server()
-    assert sp.default_domain_ext() == "registrar.example.com", sp.default_domain_ext()
+    assert sp.default_domain_ext() == "reg.example.com", sp.default_domain_ext()
 
     tc = load_module("test_call_crlf", os.path.join(SCRIPTS_DIR, "test_call.py"))
     assert tc.SIP_SERVER == "sip.example.com", tc.SIP_SERVER
-    assert tc.DOMAIN.endswith(".registrar.example.com"), tc.DOMAIN
+    assert tc.DOMAIN.endswith(".reg.example.com"), tc.DOMAIN
     print("ok test_crlf_env_values_are_trimmed")
 
 

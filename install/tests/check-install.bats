@@ -37,7 +37,7 @@ make_internal_env() {
         "BASE_DOMAIN=voipbin.test" \
         "HOST_EXTERNAL_IP=192.168.1.100" \
         "KAMAILIO_EXTERNAL_IP=192.168.1.108" \
-        "DOMAIN_NAME_EXTENSION=registrar.voipbin.test"
+        "DOMAIN_NAME_EXTENSION=reg.voipbin.test"
 }
 
 make_external_env() {
@@ -48,14 +48,14 @@ make_external_env() {
         "BASE_DOMAIN=example.com" \
         "HOST_EXTERNAL_IP=203.0.113.10" \
         "KAMAILIO_EXTERNAL_IP=203.0.113.11" \
-        "DOMAIN_NAME_EXTENSION=registrar.example.com"
+        "DOMAIN_NAME_EXTENSION=reg.example.com"
 }
 
 # Docker stub: 4 compose services all running/healthy, registrar-manager
 # inspectable with the given DOMAIN_NAME_EXTENSION. Records the
 # COMPOSE_PROFILES value each compose invocation ran with.
 stub_docker_healthy() {
-    local domain_ext="${1:-registrar.voipbin.test}"
+    local domain_ext="${1:-reg.voipbin.test}"
     mock_command_script "docker" '
 if [[ "$1" == "compose" ]]; then
     echo "COMPOSE_PROFILES=${COMPOSE_PROFILES-<unset>}" >> "'"$TEST_TEMP_DIR"'/compose_env.log"
@@ -112,7 +112,7 @@ exit 0'
 
 @test "internal all-pass: every CHECK line passes, final status=pass, exit 0" {
     make_internal_env
-    stub_docker_healthy "registrar.voipbin.test"
+    stub_docker_healthy "reg.voipbin.test"
     stub_dig "192.168.1.100" "192.168.1.108"
     stub_curl_ok
     echo "nameserver 127.0.0.1" > "$RESOLV_FIXTURE"
@@ -132,7 +132,7 @@ exit 0'
 
 @test "external all-pass: mode-appropriate checks, final status=pass, exit 0" {
     make_external_env
-    stub_docker_healthy "registrar.example.com"
+    stub_docker_healthy "reg.example.com"
     stub_dig "203.0.113.10" "203.0.113.11"
     stub_curl_ok
     echo "nameserver 8.8.8.8" > "$RESOLV_FIXTURE"
@@ -195,7 +195,7 @@ exit 0'
 if [[ "$1" == "compose" && "$2" == "config" ]]; then printf "db\nredis\nrabbitmq\nregistrar-manager\n"; exit 0; fi
 if [[ "$1" == "compose" && "$2" == "ps" && "$*" == *"--status running"* ]]; then printf "id1\nid2\n"; exit 0; fi
 if [[ "$1" == "compose" && "$2" == "ps" ]]; then printf "voipbin-db\tUp 5 minutes\nvoipbin-redis\tUp 5 minutes\n"; exit 0; fi
-if [[ "$1" == "inspect" ]]; then echo "DOMAIN_NAME_EXTENSION=registrar.voipbin.test"; exit 0; fi
+if [[ "$1" == "inspect" ]]; then echo "DOMAIN_NAME_EXTENSION=reg.voipbin.test"; exit 0; fi
 exit 1'
     stub_dig "192.168.1.100" "192.168.1.108"
     stub_curl_ok
@@ -216,7 +216,7 @@ exit 1'
 if [[ "$1" == "compose" && "$2" == "config" ]]; then printf "db\nredis\n"; exit 0; fi
 if [[ "$1" == "compose" && "$2" == "ps" && "$*" == *"--status running"* ]]; then printf "id1\nid2\n"; exit 0; fi
 if [[ "$1" == "compose" && "$2" == "ps" ]]; then printf "voipbin-db\tUp 5 minutes (unhealthy)\nvoipbin-redis\tUp 5 minutes\n"; exit 0; fi
-if [[ "$1" == "inspect" ]]; then echo "DOMAIN_NAME_EXTENSION=registrar.voipbin.test"; exit 0; fi
+if [[ "$1" == "inspect" ]]; then echo "DOMAIN_NAME_EXTENSION=reg.voipbin.test"; exit 0; fi
 exit 1'
     stub_dig "192.168.1.100" "192.168.1.108"
     stub_curl_ok
@@ -231,7 +231,7 @@ exit 1'
 
 @test "external DNS mismatch fails listing the expected records" {
     make_external_env
-    stub_docker_healthy "registrar.example.com"
+    stub_docker_healthy "reg.example.com"
     stub_dig "198.51.100.99" "198.51.100.98"
     stub_curl_ok
     echo "nameserver 8.8.8.8" > "$RESOLV_FIXTURE"
@@ -249,7 +249,7 @@ exit 1'
 
 @test "internal commented-out nameserver line is not treated as CoreDNS-configured" {
     make_internal_env
-    stub_docker_healthy "registrar.voipbin.test"
+    stub_docker_healthy "reg.voipbin.test"
     stub_dig "192.168.1.100" "192.168.1.108"
     stub_curl_ok
     printf '#nameserver 127.0.0.1\nnameserver 8.8.8.8\n' > "$RESOLV_FIXTURE"
@@ -310,7 +310,7 @@ exit 1'
 
 @test "external leftover upstreams-state file alone fails resolv-conf (backup and hijack both absent)" {
     make_external_env
-    stub_docker_healthy "registrar.example.com"
+    stub_docker_healthy "reg.example.com"
     stub_dig "203.0.113.10" "203.0.113.11"
     stub_curl_ok
     echo "nameserver 8.8.8.8" > "$RESOLV_FIXTURE"
@@ -332,7 +332,7 @@ exit 1'
 
 @test "external leftover resolv.conf hijack fails naming setup-dns.sh --uninstall" {
     make_external_env
-    stub_docker_healthy "registrar.example.com"
+    stub_docker_healthy "reg.example.com"
     stub_dig "203.0.113.10" "203.0.113.11"
     stub_curl_ok
     echo "nameserver 127.0.0.1" > "$RESOLV_FIXTURE"
@@ -350,7 +350,7 @@ exit 1'
 
 @test "external near-expiry BYO cert fails cert-trust naming install-certs.sh" {
     make_external_env
-    stub_docker_healthy "registrar.example.com"
+    stub_docker_healthy "reg.example.com"
     stub_dig "203.0.113.10" "203.0.113.11"
     stub_curl_ok
     echo "nameserver 8.8.8.8" > "$RESOLV_FIXTURE"
@@ -377,7 +377,7 @@ exit 1'
     run_check
 
     [[ "$status" -eq 1 ]]
-    [[ "$output" == *'CHECK realm: fail running=voipbin.test .env=registrar.voipbin.test'* ]]
+    [[ "$output" == *'CHECK realm: fail running=voipbin.test .env=reg.voipbin.test'* ]]
     [[ "$output" == *'docker compose rm -fsv registrar-manager'* ]]
 }
 
@@ -587,7 +587,7 @@ exit 0'
         "BASE_DOMAIN=voipbin.test" \
         "HOST_EXTERNAL_IP=192.168.1.100" \
         "KAMAILIO_EXTERNAL_IP=192.168.1.108" \
-        "DOMAIN_NAME_EXTENSION=registrar.voipbin.test"
+        "DOMAIN_NAME_EXTENSION=reg.voipbin.test"
     stub_docker_healthy
     stub_dig "192.168.1.100" "192.168.1.108"
     stub_curl_ok
