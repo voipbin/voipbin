@@ -142,7 +142,7 @@ derive_domain_env() {
 
     DERIVED_API_URL="https://api.${d}${api_port_suffix}/"
     DERIVED_WEBSOCKET_URL="wss://api.${d}${api_port_suffix}/v1.0/ws"
-    DERIVED_REGISTRAR_URL="wss://sip.${d}:5066"
+    DERIVED_REGISTRAR_URL="wss://reg.${d}"
     # reg.<d> matches the current Kamailio build's validate_authentication,
     # which no longer accepts the legacy registrar.<d> suffix.
     DERIVED_REGISTRAR_DOMAIN="reg.${d}"

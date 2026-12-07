@@ -283,11 +283,12 @@ validate_cert() {
         log_info "  Certificate valid until: $CERT_EXPIRES"
     fi
 
-    # *.reg.<d> is needed only by SIP devices that resolve the realm
+    # *.reg.<d> is needed by the Talk web softphone, which connects to
+    # <customer-id>.reg.<d>, and by SIP devices that resolve the realm
     # domain directly instead of using the outbound proxy sip.<d>.
     if ! echo "$sans" | grep -qxF "*.reg.${d}"; then
         log_warn "  Certificate does not cover *.reg.$d"
-        log_warn "  SIP devices resolving {customer_id}.reg.$d directly will fail TLS;"
+        log_warn "  The Talk web softphone and SIP devices resolving {customer_id}.reg.$d directly will fail TLS;"
         log_warn "  devices using the outbound proxy sip.$d are unaffected."
     fi
 }

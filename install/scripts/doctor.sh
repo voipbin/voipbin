@@ -204,7 +204,7 @@ check_tools() {
 # Bind-address-aware port scan (design §5 port policy). 53: only 127.0.0.1 +
 # HOST_EXTERNAL_IP matter (pre-install: detect_current_host_ip), with the
 # systemd-resolved stubs 127.0.0.53/127.0.0.54 whitelisted; external mode
-# deploys no coredns so 53 is not ours to claim. 5060/5061/5066: wildcard or
+# deploys no coredns so 53 is not ours to claim. 5060/5061: wildcard or
 # the addresses kamailio needs. 8443/3003-3005: the published 0.0.0.0 bind
 # only. 80/443: only claimed when WEB_REVERSE_PROXY=true (Caddy, VOIP-1325) -
 # otherwise unowned and not our business - and, like coredns's 53 case,
@@ -244,7 +244,7 @@ check_ports() {
                 [[ "$addr" == "127.0.0.53" || "$addr" == "127.0.0.54" ]] && continue
                 if [[ "$wildcard" == "true" || "$addr" == "127.0.0.1" ]] || [[ -n "$host_ip" && "$addr" == "$host_ip" ]]; then relevant="true"; owner="coredns"; fi
                 ;;
-            5060|5061|5066)
+            5060|5061)
                 if [[ "$wildcard" == "true" || "$addr" == "10.100.0.200" ]] || [[ -n "$kamailio_ip" && "$addr" == "$kamailio_ip" ]]; then relevant="true"; owner="kamailio"; fi
                 ;;
             8443) [[ "$wildcard" == "true" ]] && { relevant="true"; owner="api-manager"; } ;;
@@ -273,7 +273,7 @@ check_ports() {
         seen+="$key"$'\n'
         conflicts+=("$addr:$port(${proc:-unknown})")
     done < <(ss -tulnp 2>/dev/null | awk 'NR>1 && $5 ~ /:/ {print $5, $7}')
-    local checked_ports="53 5060 5061 5066 8443 3003-3005"
+    local checked_ports="53 5060 5061 8443 3003-3005"
     [[ "${DOCTOR_WEB_REVERSE_PROXY,,}" == "true" ]] && checked_ports+=" 80 443"
     if [[ ${#conflicts[@]} -gt 0 ]]; then
         local first="${conflicts[0]}"

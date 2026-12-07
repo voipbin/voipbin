@@ -1834,7 +1834,7 @@ services:
       # Per-service URL overrides for talk
       - REACT_APP_API_URL=${API_URL:-https://api.voipbin.test:8443/}
       - REACT_APP_WEBSOCKET_URL=${WEBSOCKET_URL:-wss://api.voipbin.test:8443/v1.0/ws}
-      - REACT_APP_REGISTRAR_URL=${REGISTRAR_URL:-wss://sip.voipbin.test:5066}
+      - REACT_APP_REGISTRAR_URL=${REGISTRAR_URL:-wss://reg.voipbin.test}
       - REACT_APP_REGISTRAR_DOMAIN=${REGISTRAR_DOMAIN:-reg.voipbin.test}
 
 volumes:
