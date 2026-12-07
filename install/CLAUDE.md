@@ -929,9 +929,9 @@ sudo ./scripts/setup-dns.sh --regenerate
 
 | Service | Container | Ports | Purpose |
 |---------|-----------|-------|---------|
-| `db` | voipbin-db | 3306 | MySQL with pre-seeded schema |
-| `redis` | voipbin-redis | - | Cache and session storage |
-| `rabbitmq` | (no container_name — use `docker compose ps rabbitmq`) | 5672, 15672 | Message broker with delayed exchange plugin |
+| `db` | voipbin-db | 3306 (127.0.0.1) | MySQL with pre-seeded schema |
+| `redis` | voipbin-redis | 6379 (127.0.0.1, `REDIS_PASSWORD`) | Cache and session storage |
+| `rabbitmq` | (no container_name — use `docker compose ps rabbitmq`) | 5672 (`DATA_BIND_ADDRESS`, default 127.0.0.1), 15672 (127.0.0.1 only) | Message broker with delayed exchange plugin |
 | `coredns` | voipbin-dns | 53 | DNS server (*.voipbin.test + forwarding) |
 | `postgres` | voipbin-postgres | - (not published) | PostgreSQL + pgvector, rag-manager's vector store |
 | `clickhouse` | voipbin-clickhouse | - (not published) | ClickHouse, timeline-manager's analytics backend |
@@ -966,7 +966,7 @@ because its compose entry sets `DATABASE_DSN`; that table is deliberately not in
 All manager services follow this pattern:
 - Connect to MySQL via `DATABASE_DSN`
 - Connect to RabbitMQ via `RABBITMQ_ADDRESS`
-- Connect to Redis via `REDIS_ADDRESS`
+- Connect to Redis via `REDIS_ADDRESS` (password from `REDIS_PASSWORD`; Kamailio reads it as `REDIS_CACHE_PASSWORD`)
 - Expose Prometheus metrics on `:2112/metrics`
 
 Key services:
@@ -1210,6 +1210,7 @@ docker exec -it voipbin-db mysql -uroot -p"$(grep MYSQL_ROOT_PASSWORD .env | cut
 
 # Access RabbitMQ management UI
 # Open http://localhost:15672 (credentials are in your .env file: RABBITMQ_DEFAULT_USER/RABBITMQ_DEFAULT_PASS)
+# The UI is bound to 127.0.0.1 only; from another machine use: ssh -L 15672:127.0.0.1:15672 <host>
 
 # Check service health
 docker compose ps

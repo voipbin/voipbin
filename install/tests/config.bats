@@ -660,3 +660,133 @@ EOF
     [[ "$status" -eq 0 ]]
     [[ "$output" == "65536 65536 65536 65536" ]]
 }
+
+# =============================================================================
+# Data services bound to loopback, Redis authentication
+# =============================================================================
+
+# compose_json [VAR=value ...]: the rendered default compose as JSON on stdout.
+# No .env is read from the repo (docker compose runs in a scratch directory),
+# so only the variables passed here are set.
+compose_json() {
+    mkdir -p "$TEST_TEMP_DIR/render"
+    cp "$PROJECT_ROOT/docker-compose.yml.dist" "$TEST_TEMP_DIR/render/docker-compose.yml.dist"
+    ( cd "$TEST_TEMP_DIR/render" && env -i PATH="$PATH" HOME="$TEST_TEMP_DIR" "$@" \
+        docker compose -f docker-compose.yml.dist config --format json 2>/dev/null )
+}
+
+@test "docker-compose.yml.dist publishes db, redis and rabbitmq on loopback by default, management UI always" {
+    command -v docker &>/dev/null || skip "docker not available"
+    compose_json > "$TEST_TEMP_DIR/render.json"
+    run python3 - "$TEST_TEMP_DIR/render.json" <<'PY'
+import json, sys
+sv = json.load(open(sys.argv[1]))["services"]
+out = []
+for name in ("db", "redis", "rabbitmq"):
+    for p in sv[name]["ports"]:
+        out.append("%s %s %s" % (name, p["target"], p.get("host_ip", "")))
+print("\n".join(out))
+PY
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"db 3306 127.0.0.1"* ]]
+    [[ "$output" == *"redis 6379 127.0.0.1"* ]]
+    [[ "$output" == *"rabbitmq 5672 127.0.0.1"* ]]
+    [[ "$output" == *"rabbitmq 15672 127.0.0.1"* ]]
+}
+
+@test "DATA_BIND_ADDRESS moves db, redis and amqp (not the management UI)" {
+    command -v docker &>/dev/null || skip "docker not available"
+    compose_json DATA_BIND_ADDRESS=10.0.0.5 > "$TEST_TEMP_DIR/render.json"
+    run python3 - "$TEST_TEMP_DIR/render.json" <<'PY'
+import json, sys
+sv = json.load(open(sys.argv[1]))["services"]
+for name in ("db", "redis", "rabbitmq"):
+    for p in sv[name]["ports"]:
+        print("%s %s %s" % (name, p["target"], p.get("host_ip", "")))
+PY
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"db 3306 10.0.0.5"* ]]
+    [[ "$output" == *"redis 6379 10.0.0.5"* ]]
+    [[ "$output" == *"rabbitmq 5672 10.0.0.5"* ]]
+    [[ "$output" == *"rabbitmq 15672 127.0.0.1"* ]]
+}
+
+@test "docker-compose.yml.dist keeps no port published on all interfaces for the data services" {
+    run grep -nE '^\s*- "(3306|6379|5672|15672):' "$PROJECT_ROOT/docker-compose.yml.dist"
+    [[ "$status" -ne 0 ]]
+}
+
+@test "rtpengine control sockets default to 127.0.0.1" {
+    command -v docker &>/dev/null || skip "docker not available"
+    compose_json > "$TEST_TEMP_DIR/render.json"
+    run python3 -c "
+import json
+e = json.load(open('$TEST_TEMP_DIR/render.json'))['services']['rtpengine']['environment']
+print(e['RTPENGINE_LISTEN_HTTP'], e['RTPENGINE_LISTEN_NG'])"
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == "127.0.0.1:9101 127.0.0.1:22222" ]]
+}
+
+@test "redis requires the password through requirepass and authenticates its own healthcheck and CLI" {
+    command -v docker &>/dev/null || skip "docker not available"
+    compose_json REDIS_PASSWORD=fixturepass > "$TEST_TEMP_DIR/render.json"
+    run python3 - "$TEST_TEMP_DIR/render.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))["services"]["redis"]
+cmd = r["command"]
+assert cmd[0] == "redis-server", cmd  # the official entrypoint only drops privileges for redis-server
+assert cmd[cmd.index("--requirepass") + 1] == "fixturepass", cmd
+assert r["environment"]["REDISCLI_AUTH"] == "fixturepass"
+assert r["environment"]["REDIS_PASSWORD"] == "fixturepass"
+hc = " ".join(r["healthcheck"]["test"])
+assert "PONG" in hc, hc  # NOAUTH also exits 0, so the exit code is not enough
+print("ok")
+PY
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == "ok" ]]
+}
+
+@test "compose renders without REDIS_PASSWORD (empty value, no required-variable abort)" {
+    command -v docker &>/dev/null || skip "docker not available"
+    compose_json > "$TEST_TEMP_DIR/render.json"
+    [[ -s "$TEST_TEMP_DIR/render.json" ]]
+    run python3 -c "
+import json
+r = json.load(open('$TEST_TEMP_DIR/render.json'))['services']['redis']
+c = r['command']
+print(repr(c[c.index('--requirepass') + 1]))"
+    [[ "$output" == "''" ]]
+}
+
+@test "every service that reads REDIS_ADDRESS gets REDIS_PASSWORD, kamailio gets REDIS_CACHE_PASSWORD" {
+    command -v docker &>/dev/null || skip "docker not available"
+    compose_json REDIS_PASSWORD=fixturepass > "$TEST_TEMP_DIR/render.json"
+    run python3 - "$TEST_TEMP_DIR/render.json" <<'PY'
+import json, sys
+sv = json.load(open(sys.argv[1]))["services"]
+users = sorted(n for n, s in sv.items() if "REDIS_ADDRESS" in s.get("environment", {}))
+assert len(users) == 33, len(users)
+bad = [n for n in users if sv[n]["environment"].get("REDIS_PASSWORD") != "fixturepass"]
+assert not bad, bad
+k = sv["kamailio"]["environment"]
+assert k["REDIS_CACHE_PASSWORD"] == "fixturepass", sorted(k)
+print("ok", len(users))
+PY
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == "ok 33" ]]
+}
+
+@test ".env.template documents REDIS_PASSWORD, DATA_BIND_ADDRESS and the loopback rtpengine listen address" {
+    assert_file_contains "$PROJECT_ROOT/.env.template" "REDIS_PASSWORD="
+    assert_file_contains "$PROJECT_ROOT/.env.template" "DATA_BIND_ADDRESS=127.0.0.1"
+    assert_file_contains "$PROJECT_ROOT/.env.template" "RTPENGINE_LISTEN_HTTP=127.0.0.1:9101"
+}
+
+@test "versions.lock.dist pins the voip-kamailio build that reads REDIS_CACHE_PASSWORD" {
+    run grep -c '"voipbin/voip-kamailio": "sha256:9a4c73d3484a16688a9eb2cd523c4c25978b85ca5e9842238c2042eb6f1a50ad"' "$PROJECT_ROOT/versions.lock.dist"
+    [[ "$output" -eq 1 ]]
+    run grep -c '"voipbin/voip-kamailio": "6aa5dd9b3bb96da4a235c629147966dc5f36ba51"' "$PROJECT_ROOT/versions.lock.dist"
+    [[ "$output" -eq 1 ]]
+    run grep -c 'voipbin/voip-kamailio@sha256:9a4c73d3484a16688a9eb2cd523c4c25978b85ca5e9842238c2042eb6f1a50ad' "$PROJECT_ROOT/docker-compose.yml.dist"
+    [[ "$output" -eq 1 ]]
+}

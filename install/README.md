@@ -35,6 +35,7 @@
 - [Install Modes](#install-modes)
 - [External Mode (Real Domain)](#external-mode-real-domain)
   - [Hosting-provider routed IPs](#hosting-provider-routed-ips)
+- [Network Exposure and Security](#network-exposure-and-security)
 - [Connecting a PSTN Carrier](#connecting-a-pstn-carrier)
 - [Web Applications](#web-applications)
 - [Technical Architecture](#technical-architecture)
@@ -518,6 +519,53 @@ a minute apart, and compare the restart count. Codes 18 and 19 mean the API itse
 Services without a key can also delay the start, so `update all` may take
 longer to settle on such installs.
 
+#### Data services on loopback and the Redis password
+
+This version publishes MySQL, Redis and RabbitMQ on `127.0.0.1` only, binds the RTPEngine
+control sockets to `127.0.0.1`, and starts Redis with a password (`REDIS_PASSWORD`, read by
+every service that uses Redis). `docker-compose.yml` is yours and is not rewritten, so an install
+made before this change keeps listening on every interface and keeps an open Redis until you
+merge the change. Nothing breaks in the meantime: an empty or missing `REDIS_PASSWORD` means no
+password, as before. You will see the signs of the old state in three places:
+`sudo ./voipbin env check` prints `WARN MISSING REDIS_PASSWORD`, `sudo ./voipbin doctor` warns on
+`exposure` and `redis-auth`, and `start` prints a warning that Redis runs without authentication.
+
+To move an install that runs `docker compose` on the host (an install deployed through
+Komodo: see the last paragraph):
+
+1. Take a backup: `sudo ./voipbin backup`.
+2. Add the password to `.env`. Do **not** run `init.sh --yes` or `--force-reinit` for this: they
+   also regenerate the database passwords. Without printing the value (the first command only adds a
+   missing final newline): `[ -z "$(tail -c1 .env)" ] || echo >> .env` and then
+   `printf 'REDIS_PASSWORD=%s\n' "$(openssl rand -hex 32)" >> .env`. If `.env` sets
+   `RTPENGINE_LISTEN_HTTP` or `RTPENGINE_LISTEN_NG` to a bare port number (for example `9101`), change it to
+   `127.0.0.1:<port>` or delete the line, otherwise RTPEngine keeps listening on every interface.
+3. Bring `docker-compose.yml` in line with `docker-compose.yml.dist`. If you never edited it:
+   `cp docker-compose.yml docker-compose.yml.pre-merge && cp docker-compose.yml.dist docker-compose.yml`
+   (this also takes the image pins of this version). If you did edit it, merge by hand, see the diff
+   of `docker-compose.yml.dist`: the `ports` of `db`, `redis` and `rabbitmq`; the `command`, `environment`
+   and `healthcheck` of `redis`; one `REDIS_PASSWORD=${REDIS_PASSWORD:-}` line next to every `REDIS_ADDRESS`
+   line (including the three asterisk proxies, which had an empty `REDIS_PASSWORD=`);
+   `REDIS_CACHE_PASSWORD=${REDIS_PASSWORD:-}` on `kamailio`; the two `RTPENGINE_LISTEN_*` defaults.
+   `docker compose config -q` should print nothing.
+4. Recreate the containers: `sudo ./voipbin start` (no service name) or `docker compose up -d`.
+   `sudo ./voipbin restart` does not read the file again and changes nothing here. Recreating drops
+   calls in progress.
+5. Check: `sudo ./voipbin doctor` should pass `exposure` and `redis-auth`, and `sudo ./voipbin env check`
+   should no longer warn about `REDIS_PASSWORD`.
+
+The Kamailio image of this version is the first that reads `REDIS_CACHE_PASSWORD`; an older Kamailio
+image ignores it, so do step 3 together with `update all`, not before it. A password in `.env` with a
+compose file that does not use it is harmless.
+
+After `sudo ./voipbin restore` of a backup taken before this change the restored `.env` has no
+`REDIS_PASSWORD` and `restore` says so: the previous `.env` is kept as `.env.pre-restore`, copy its
+`REDIS_PASSWORD` line back. Redis starts without a password until you do.
+
+An install deployed through Komodo keeps this value as a Komodo Variable instead of in `.env`. Add the
+Variable `VOIPBIN__REDIS_PASSWORD` (mark it secret, a random value of 64 hex characters) in the Komodo
+UI, do step 3, run `sudo ./voipbin komodo setup` so the stack environment lists it, then `sudo ./voipbin start`.
+
 #### Troubleshooting an upgrade
 
 - **Root-owned leftovers.** An earlier run as root can leave root-owned files
@@ -634,7 +682,7 @@ A new install made with `sudo ./voipbin install` deploys through [Komodo](https:
 
 **What it does for you**
 
-- The container variables of the main stack (48 of them, including the keys, passwords and certificates that `init.sh` generates) are stored as Komodo Variables, and the stack reads them from `.env.komodo`. `.env` keeps only the host-side values (for example the ones the host scripts read) and the empty ones.
+- The container variables of the main stack (49 of them, including the keys, passwords and certificates that `init.sh` generates) are stored as Komodo Variables, and the stack reads them from `.env.komodo`. `.env` keeps only the host-side values (for example the ones the host scripts read) and the empty ones.
 - Writes that used to edit `.env` in place (IP changes, certificate renewal with `install-certs.sh`, `setup-dns.sh --regenerate`) now update the Komodo Variable first and then the copy `.env.komodo`. A Variable is limited to 10,000 characters; a longer certificate chain is refused before anything is written.
 - `sudo ./voipbin doctor` fails when Komodo (core, database, authentication, agent, stack) is not healthy, like it does for the database, Redis and RabbitMQ; `sudo ./voipbin status` shows the same parts as a status list, and the check after `update all` counts a failed Komodo as a failed verification. `sudo ./voipbin komodo health` prints a one-line summary of the core, database, authentication, agent and stack state.
 - `sudo ./voipbin env check` compares `.env` (and `.env.komodo`) with `.env.template` and lists the names of keys that are missing, unknown, empty or overridden, then a `VOIPBIN_ENV:` summary line. It only reports: it never prints a value and changes nothing. Exit code 0 means nothing to fix, 30 warnings or errors, 2 a file cannot be read.
@@ -1116,10 +1164,66 @@ chain blocks Docker's own container-to-internet NAT unless you explicitly
 allow traffic to/from the Docker bridge interfaces (`docker0`, `br-*`) —
 without it, image pulls and any outbound call from a container fail; (2) a
 blanket bridge-allow rule added for that reason can just as easily expose
-Docker-published database/broker ports (MySQL 3306, Redis 6379, RabbitMQ
-5672/15672) to the entire internet, since they reach containers via the
-same `forward` path — block those specific ports explicitly, before the
-bridge-allow rule, regardless of source.
+any Docker-published port to the entire internet, since published ports reach
+containers via the same `forward` path. The database, Redis and RabbitMQ ports
+(MySQL 3306, Redis 6379, RabbitMQ 5672/15672) are published on `127.0.0.1` only
+by default, so this concerns an install that still has an older
+`docker-compose.yml` (see [Network Exposure and Security](#network-exposure-and-security))
+or one that sets `DATA_BIND_ADDRESS` to a routable address: block those specific
+ports explicitly, before the bridge-allow rule, regardless of source.
+
+---
+
+## Network Exposure and Security
+
+What listens where in a default install (`docker-compose.yml.dist`):
+
+| Port | Service | Bound to | Notes |
+|------|---------|----------|-------|
+| 3306 | MySQL (`db`) | `127.0.0.1` | `DATA_BIND_ADDRESS` in `.env` changes it |
+| 6379 | Redis | `127.0.0.1` | password required (`REDIS_PASSWORD`); `DATA_BIND_ADDRESS` changes it |
+| 5672 | RabbitMQ (AMQP) | `127.0.0.1` | `DATA_BIND_ADDRESS` changes it |
+| 15672 | RabbitMQ management UI | `127.0.0.1` | always loopback only |
+| 22222/udp, 9101 | RTPEngine control (ng protocol, HTTP) | `127.0.0.1` | only Kamailio and the healthcheck on this host use them |
+| 8443 | REST API (`api-manager`) | all interfaces | HTTPS, this is the public API endpoint |
+| 3003, 3004, 3005 | Admin, Meet and Talk web apps | all interfaces | plain HTTP, see below |
+| 5060, 5061, 5066 and the RTP range | Kamailio and RTPEngine media | their own IPs | the SIP and media surface |
+
+**Data services.** Nothing outside the host needs MySQL, Redis or RabbitMQ in a
+single-node install, so they are not reachable from the network. Kamailio runs on
+the host network and reaches them at `127.0.0.1`. Redis refuses commands without
+the password in `REDIS_PASSWORD`, which `init.sh` generates (`.env` only, never
+printed). Containers inside the stack get it through their environment, and
+`docker exec voipbin-redis redis-cli ...` authenticates by itself because the
+container carries it. From the host use `REDISCLI_AUTH=<password> redis-cli -h 127.0.0.1`
+(the password is in `.env`, or in the `VOIPBIN__REDIS_PASSWORD` Komodo Variable on an
+install deployed through Komodo). Anyone who can run `docker inspect` can read it, so treat
+membership of the `docker` group as root access, which it is.
+
+**RabbitMQ management UI.** It is on `127.0.0.1:15672` only. From another machine open
+an SSH tunnel (`ssh -L 15672:127.0.0.1:15672 <host>`) and browse `http://127.0.0.1:15672`.
+
+**Splitting the state layer onto its own host.** Only then set `DATA_BIND_ADDRESS` to a
+routable address of that host (together with `KAMAILIO_DB_HOST`, `KAMAILIO_REDIS_HOST`,
+`DB_HOST`, `REDIS_HOST` and `RABBITMQ_HOST` on the app hosts) and restrict 3306, 6379 and
+5672 with a firewall to the app hosts. Docker publishes ports through its own `iptables`
+rules, which a host firewall's ordinary input rules do not cover; put the restriction in
+the `DOCKER-USER` chain.
+
+**The admin web apps and the API.** The Admin, Meet and Talk apps (`3003`, `3004`, `3005`) are
+served over plain HTTP on every interface, and the API (`8443`) listens on every
+interface. Logins and tokens cross the network in clear text over the web apps, so do not
+expose `3003` to `3005` to an untrusted network. Two recommended setups: run
+[the built-in web reverse proxy](#web-reverse-proxy-port-less-urls-voip-1325) (external mode, TLS
+with your certificate on the standard port), and restrict `3003` to `3005` to trusted
+addresses with a firewall; or keep them off the public interface entirely and reach them
+through a VPN or an SSH tunnel. The API is HTTPS, but limit it to the clients that need it.
+
+**Checking it.** `sudo ./voipbin doctor` has two checks for this: `exposure` warns when
+the data ports or the RTPEngine control sockets listen beyond loopback, and `redis-auth`
+warns when Redis answers without a password. Both are warnings, they never fail the run.
+An install made before this change keeps its old `docker-compose.yml`; see
+[Data services on loopback and the Redis password](#data-services-on-loopback-and-the-redis-password).
 
 ---
 
@@ -2049,7 +2153,7 @@ Admin/Talk/Meet credentials below require opt-in test-account seeding
 | **Admin Console** | http://admin.voipbin.test:3003 | admin@localhost / admin@localhost |
 | **Talk (Voice Client)** | http://talk.voipbin.test:3005 | admin@localhost / admin@localhost |
 | **Meet (Conferencing)** | http://meet.voipbin.test:3004 | admin@localhost / admin@localhost |
-| **RabbitMQ Management** | http://localhost:15672 | Randomly generated per install, in `.env` (`RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS`) |
+| **RabbitMQ Management** (this host only, use an SSH tunnel from elsewhere) | http://localhost:15672 | Randomly generated per install, in `.env` (`RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS`) |
 
 ---
 
@@ -2062,9 +2166,9 @@ Backend source: [voipbin/monorepo](https://github.com/voipbin/monorepo). To list
 
 | Service | Container | Ports | Purpose |
 |---------|-----------|-------|---------|
-| `db` | voipbin-db | 3306 | MySQL database |
-| `redis` | voipbin-redis | 6379 | Cache and sessions |
-| `rabbitmq` | (no container_name — use `docker compose ps rabbitmq`) | 5672, 15672 | Message broker |
+| `db` | voipbin-db | 3306 (127.0.0.1) | MySQL database |
+| `redis` | voipbin-redis | 6379 (127.0.0.1, password) | Cache and sessions |
+| `rabbitmq` | (no container_name — use `docker compose ps rabbitmq`) | 5672, 15672 (127.0.0.1) | Message broker |
 | `coredns` | voipbin-dns | 53 | DNS server for *.voipbin.test |
 | `postgres` | voipbin-postgres | - (not published) | PostgreSQL + pgvector, rag-manager's vector store |
 | `clickhouse` | voipbin-clickhouse | - (not published) | ClickHouse, timeline-manager's analytics backend |

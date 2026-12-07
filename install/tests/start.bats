@@ -1171,3 +1171,49 @@ PYEOF
 
     [[ "$status" -eq 0 ]]
 }
+
+# =============================================================================
+# Redis authentication warning
+# =============================================================================
+
+redis_env() {
+    create_env_file "HOST_EXTERNAL_IP=192.168.1.100" "API_SSL_CERT_BASE64=Y2VydA==" "API_SSL_PRIVKEY_BASE64=a2V5" \
+        "GOOGLE_APPLICATION_CREDENTIALS=/dev/null" "OPENAI_API_KEY=sk-test" "$@"
+}
+
+@test "validate_env warns, without failing, when redis sets requirepass but REDIS_PASSWORD is empty" {
+    load_start_functions
+    redis_env "REDIS_PASSWORD="
+    printf '%s\n' '    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-}"]' > "$PROJECT_DIR/docker-compose.yml"
+
+    run validate_env
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"REDIS_PASSWORD is empty: Redis runs without authentication"* ]]
+}
+
+@test "validate_env warns when REDIS_PASSWORD is missing from .env altogether (an .env from before the key existed)" {
+    load_start_functions
+    redis_env
+    printf '%s\n' '    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-}"]' > "$PROJECT_DIR/docker-compose.yml"
+
+    run validate_env
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"REDIS_PASSWORD is empty"* ]]
+}
+
+@test "validate_env is silent about Redis when the password is set, or when the compose file has no requirepass" {
+    load_start_functions
+    redis_env "REDIS_PASSWORD=fixture-not-a-secret"
+    printf '%s\n' '    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-}"]' > "$PROJECT_DIR/docker-compose.yml"
+    run validate_env
+    [[ "$status" -eq 0 ]]
+    [[ "$output" != *"REDIS_PASSWORD is empty"* ]]
+
+    redis_env
+    printf '%s\n' '    command: ["redis-server", "--appendonly", "yes"]' > "$PROJECT_DIR/docker-compose.yml"
+    run validate_env
+    [[ "$status" -eq 0 ]]
+    [[ "$output" != *"REDIS_PASSWORD is empty"* ]]
+}

@@ -73,6 +73,8 @@ ALLOW_EXEC = {
 ALLOW_COMPOSE_EXEC = {
     ("doctor.sh", "check_rabbitmq_plugin"),
     ("doctor.sh", "check_queue_consumers"),
+    # asks redis whether it answers without credentials
+    ("doctor.sh", "check_data_exposure"),
 }
 # messages that print a state changing command on purpose
 ALLOW_MESSAGE = {

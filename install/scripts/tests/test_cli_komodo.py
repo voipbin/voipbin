@@ -89,7 +89,8 @@ case "$1 $2" in
   "inspect voipbin-db") echo "proj"; exit 0;;
   "run --rm") echo 200; exit 0;;
   "exec -i") cat > /dev/null; exit 0;;
-  "exec "*) if [[ "$*" == *dump* ]]; then echo "dump-bytes"; fi; exit 0;;
+  "exec "*) if [[ "$*" == *FLUSHALL* ]]; then if [[ -f "$T/redis_reply" ]]; then cat "$T/redis_reply"; else echo OK; fi; exit 0; fi
+            if [[ "$*" == *dump* ]]; then echo "dump-bytes"; fi; exit 0;;
 esac
 exit 0
 '''
@@ -107,7 +108,7 @@ def setup_stubs():
 def docker_cfg(**files):
     """Set the content of the stub's data files (None removes the file)."""
     for name in ("docker_fail", "docker_ps_all", "docker_ps", "docker_volumes", "compose_services",
-                 "ps_services", "ps_status", "docker_ps_stack"):
+                 "ps_services", "ps_status", "docker_ps_stack", "redis_reply"):
         path = os.path.join(TMP, name)
         if name in files and files[name] is not None:
             with open(path, "w") as f:
@@ -946,7 +947,7 @@ def group_env_check():
     warn = [l for l in lines if l.startswith(("WARN", "ERROR"))]
     check("G6.1 a fresh install .env (keys taken from init.sh) has no WARN or ERROR, exit 0", rc == 0 and warn == [], (rc, warn))
     check("G6.2 the exemption list is exactly the template keys init.sh does not write",
-          set(tpl) - set(init) == exempt and len(CLI.ENV_CHECK_EXEMPT) == 16, (sorted(set(tpl) - set(init) ^ exempt)))
+          set(tpl) - set(init) == exempt and len(CLI.ENV_CHECK_EXEMPT) == 17, (sorted(set(tpl) - set(init) ^ exempt)))
     missing_info = sorted(l.split()[2] for l in lines if l.startswith("INFO MISSING"))
     check("G6.3 every exempt key shows as INFO MISSING", missing_info == sorted(exempt), missing_info)
     check("G6.4 the last line is the machine summary, with matching counts",
@@ -1046,6 +1047,11 @@ def group_env_check():
     os.environ["VOIPBIN_PROJECT_DIR"] = d
     rc, out = run_main(["env", "check"])
     check("G6.23 `env check` exits 0 with INFO only", rc == 0, (rc, out[-200:]))
+    d = env_dir("g6_redis_pw", full_env(skip=("REDIS_PASSWORD",)))
+    rc, lines = CLI._env_check(d)
+    check("G6.23b an .env from before REDIS_PASSWORD gets WARN MISSING REDIS_PASSWORD (the migration signal) and exit 30",
+          rc == 30 and "WARN MISSING REDIS_PASSWORD" in lines and "INFO MISSING DATA_BIND_ADDRESS" in lines
+          and not any(l.startswith("ERROR") for l in lines), (rc, lines))
     rc, out = run_main(["env"])
     check("G6.24 `env` without check prints usage, exit 2", rc == 2 and "Usage: env check" in out, (rc, out))
     cli = new_cli()
@@ -1367,6 +1373,40 @@ def group_restore():
     with NoBridge() as fake:
         rc, out = run_main(["restore", ts, "--force"])
         check("G9.19 none: a failed MySQL import still exits 0 (unchanged)", rc == 0 and "MySQL import failed" in out, (rc, out[-200:]))
+    docker_cfg()
+
+    # --- the Redis flush is judged by the OK reply, not by the exit code (NOAUTH exits 0), and a
+    # restored .env without REDIS_PASSWORD is called out when the compose file needs it
+    def none_restore(name, reply, backup_env="ENV_BACKUP=1\n", live_compose="requirepass"):
+        d = restore_env(name, False)
+        ts = make_backup(d, False, extra_env=backup_env)
+        if live_compose is not None:
+            write(os.path.join(d, "docker-compose.yml"), 'command: ["redis-server", "--%s", "${REDIS_PASSWORD:-}"]\n' % live_compose)
+        docker_cfg(docker_ps="voipbin-db\nvoipbin-redis\n", docker_ps_stack="voipbin-db\nvoipbin-redis\n", redis_reply=reply)
+        with NoBridge() as fake:
+            cli, out = restore(d, ts, fake)
+        return d, cli, out
+
+    d, cli, out = none_restore("g9_flush_ok", "OK\n")
+    check("G9.20 FLUSHALL answering OK is reported as flushed", "Redis flushed" in out and "FLUSHALL failed" not in out, out[-500:])
+    d, cli, out = none_restore("g9_flush_auth_line", "AUTH failed: ERR AUTH <password> called without any password configured for the default user.\nOK\n")
+    check("G9.21 a harmless AUTH notice before OK still counts as flushed", "Redis flushed" in out and "FLUSHALL failed" not in out, out[-500:])
+    d, cli, out = none_restore("g9_flush_noauth", "NOAUTH Authentication required.\n")
+    check("G9.22 NOAUTH with exit code 0 is a failed flush: the reply and the manual command are shown, no 'flushed' claim",
+          "Redis flushed" not in out and "FLUSHALL failed" in out and "NOAUTH Authentication required." in out
+          and "docker exec voipbin-redis redis-cli FLUSHALL" in out, out[-600:])
+    docker_cfg(docker_ps="voipbin-db\nvoipbin-redis\n", docker_ps_stack="voipbin-db\nvoipbin-redis\n")
+
+    d, cli, out = none_restore("g9_pw_missing", "OK\n")
+    check("G9.23 a restored .env without REDIS_PASSWORD, with a compose file that sets requirepass: warns and names .env.pre-restore",
+          "restored .env has no REDIS_PASSWORD" in out and ".env.pre-restore" in out, out[-600:])
+    d, cli, out = none_restore("g9_pw_present", "OK\n", backup_env="REDIS_PASSWORD=%s-redis\n" % SENTINEL)
+    check("G9.24 a restored .env that has REDIS_PASSWORD gets no warning and the value is never printed",
+          "no REDIS_PASSWORD" not in out and SENTINEL not in out, out[-600:])
+    d, cli, out = none_restore("g9_pw_nocompose", "OK\n", live_compose="appendonly")
+    check("G9.25 a compose file without requirepass (an install from before) gets no warning", "no REDIS_PASSWORD" not in out, out[-400:])
+    d, cli, out = none_restore("g9_pw_nofile", "OK\n", live_compose=None)
+    check("G9.26 no docker-compose.yml at all: no warning, no error", "no REDIS_PASSWORD" not in out and "Traceback" not in out, out[-400:])
     docker_cfg()
 
 
