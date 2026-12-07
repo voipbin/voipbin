@@ -1241,18 +1241,11 @@ docker exec voipbin-number-mgr /app/bin/number-control number register \
   --customer-id <customer id> --number +<your number in E.164> --call-flow-id <flow id for incoming calls, optional>
 ```
 
-Make it the default source number of the customer, so that a call without a `source` uses it (`<number id>` is the `id` the command printed):
-
-```bash
-curl -sk -X PUT "$API/v1.0/outbound_config" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"default_outgoing_source_number_id":"<number id>"}'
-```
-
-Then the first call (a number you own, in a country of your whitelist). The call rings the destination and hangs up when it is answered; actions such as `talk` need the optional TTS provider keys, see [Provider keys](#provider-keys):
+Then the first call. Give the registered number as the `source` (a call without a `source`, or with a number that is not registered, is refused), and call a number you own, in a country of your whitelist. The call rings the destination and hangs up when it is answered; actions such as `talk` need the optional TTS provider keys, see [Provider keys](#provider-keys):
 
 ```bash
 curl -sk -X POST "$API/v1.0/calls" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"destinations":[{"type":"tel","target":"+<test number>"}],"actions":[{"type":"hangup"}]}'
+  -d '{"source":{"type":"tel","target":"+<your registered number>"},"destinations":[{"type":"tel","target":"+<test number>"}],"actions":[{"type":"hangup"}]}'
 ```
 
 When a call is refused, the response reason tells why (identity verification, destination not in the whitelist, no route, no source number, balance).
