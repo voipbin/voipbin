@@ -56,6 +56,13 @@ wait_healthy "$REDIS" 60
 V=$(docker exec "$REDIS" redis-cli GET t3key)
 [ "$V" = "t3value" ] && ok "T3 redis key survives kill+restart" || bad "T3 redis persistence (got: $V)"
 
+# T3b: with REDIS_PASSWORD set, the container authenticates itself (REDISCLI_AUTH) while a
+# client without credentials is refused. Without a password in this stack there is nothing to refuse.
+if docker exec "$REDIS" sh -c 'test -n "$REDIS_PASSWORD"' >/dev/null 2>&1; then
+    NA=$(docker exec "$REDIS" sh -c 'unset REDISCLI_AUTH; redis-cli ping' 2>&1)
+    case "$NA" in *NOAUTH*) ok "T3b redis refuses a client without credentials" ;; *) bad "T3b redis accepted an unauthenticated PING (got: $NA)" ;; esac
+fi
+
 # T4: RabbitMQ offline plugin — force-recreate WITHOUT network egress.
 # The plugin .ez must already be in config/rabbitmq/plugins (downloaded on
 # first start). Simulate offline by nulling the download URL via a fake

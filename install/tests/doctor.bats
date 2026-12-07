@@ -328,6 +328,22 @@ if [[ "$1" == "exec" ]]; then
     exit 0
 fi
 
+# docker port <container id> prints the published bindings. The address
+# comes from $TEST_TEMP_DIR/port_addr (default loopback); a wildcard also prints
+# the IPv6 line the way docker does. The management UI follows port_ui_addr.
+if [[ "$1" == "port" ]]; then
+    addr="127.0.0.1"; ui="127.0.0.1"
+    [[ -f "'"$TEST_TEMP_DIR"'/port_addr" ]] && addr=$(cat "'"$TEST_TEMP_DIR"'/port_addr")
+    [[ -f "'"$TEST_TEMP_DIR"'/port_ui_addr" ]] && ui=$(cat "'"$TEST_TEMP_DIR"'/port_ui_addr")
+    emit() { echo "$1/tcp -> $2:$1"; [[ "$2" == "0.0.0.0" ]] && echo "$1/tcp -> [::]:$1"; return 0; }
+    case "$2" in
+        dbcid) emit 3306 "$addr" ;;
+        cid_redis) emit 6379 "$addr" ;;
+        cid_rabbitmq) emit 5672 "$addr"; emit 15672 "$ui" ;;
+    esac
+    exit 0
+fi
+
 if [[ "$1" == "compose" ]]; then
     echo "COMPOSE_PROFILES=${COMPOSE_PROFILES-<unset>}" >> "'"$TEST_TEMP_DIR"'/compose_env.log"
     shift
@@ -343,6 +359,14 @@ if [[ "$1" == "compose" ]]; then
             else
                 printf "rabbitmq_delayed_message_exchange\nrabbitmq_management\n"
             fi
+            exit 0
+        fi
+        if [[ "$body" == *"redis-cli ping"* ]]; then
+            case "$scenario" in
+                redis-noauth) echo "PONG" ;;
+                redis-unreachable) echo "Error: no such container" >&2; exit 1 ;;
+                *) echo "NOAUTH Authentication required." ;;
+            esac
             exit 0
         fi
         if [[ "$body" == *"rabbitmqctl list_queues"* ]]; then
@@ -492,7 +516,7 @@ setup_healthy_external() {
     run_doctor
 
     [[ "$output" == *'DOCTOR env-file: pass'* ]]
-    for name in containers rabbitmq-plugin queue-consumers proxy-netns database realm test-data; do
+    for name in containers exposure redis-auth rabbitmq-plugin queue-consumers proxy-netns database realm test-data; do
         [[ "$output" == *"DOCTOR $name: skip stack not running"* ]]
     done
     # coredns clause fails with the container-only remedy while resolv.conf is fine
@@ -513,7 +537,7 @@ setup_healthy_external() {
     for name in docker docker-group compose-version tools ports disk-space \
                 env-file domain-mode compose-profiles dns-internal certs \
                 certs-env-sync voip-interfaces compose-network containers \
-                rabbitmq-plugin queue-consumers proxy-netns database realm test-data; do
+                exposure redis-auth rabbitmq-plugin queue-consumers proxy-netns database realm test-data; do
         [[ "$output" == *"DOCTOR $name: pass"* ]]
     done
     # TLS_MODE=selfsigned: SAN/issuer clauses are skipped, noted in the detail
@@ -544,6 +568,132 @@ setup_healthy_external() {
 # =============================================================================
 # Output grammar + counter semantics (design §3; §8 item 9)
 # =============================================================================
+
+
+# =============================================================================
+# Data service exposure and Redis authentication
+# =============================================================================
+
+@test "exposure: ports published on all interfaces warn (IPv4 and IPv6 lines), exit stays 0" {
+    setup_healthy_internal
+    echo "0.0.0.0" > "$TEST_TEMP_DIR/port_addr"
+
+    run_doctor
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *'DOCTOR exposure: warn listening beyond loopback: 0.0.0.0:3306'* ]]
+    [[ "$output" == *'0.0.0.0:6379'* ]]
+    [[ "$output" == *'0.0.0.0:5672'* ]]
+    [[ "$output" == *'FIX exposure: see README.md'* ]]
+    local last_line
+    last_line=$(echo "$output" | tail -1)
+    [[ "$last_line" =~ failed=0\ warned=2\  ]]
+}
+
+@test "exposure: loopback is judged without ss (docker port decides, so a daemon without userland-proxy is covered)" {
+    setup_healthy_internal   # the ss stub shows no data port at all
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR exposure: pass'* ]]
+}
+
+@test "exposure: a deliberate DATA_BIND_ADDRESS is not reported for db, redis and amqp, but the management UI still is" {
+    setup_healthy_internal
+    echo "DATA_BIND_ADDRESS=10.0.0.5" >> "$PROJECT_DIR/.env"
+    echo "10.0.0.5" > "$TEST_TEMP_DIR/port_addr"
+    run_doctor
+    [[ "$output" == *'DOCTOR exposure: pass'* ]]
+
+    echo "10.0.0.5" > "$TEST_TEMP_DIR/port_ui_addr"
+    run_doctor
+    [[ "$output" == *'DOCTOR exposure: warn listening beyond loopback: 10.0.0.5:15672'* ]]
+
+    # a wildcard bind is not the configured address
+    echo "0.0.0.0" > "$TEST_TEMP_DIR/port_addr"
+    echo "127.0.0.1" > "$TEST_TEMP_DIR/port_ui_addr"
+    run_doctor
+    [[ "$output" == *'DOCTOR exposure: warn'* ]]
+}
+
+@test "exposure: DATA_BIND_ADDRESS=0.0.0.0 matches the wildcard IPv4 and IPv6 lines" {
+    setup_healthy_internal
+    echo "DATA_BIND_ADDRESS=0.0.0.0" >> "$PROJECT_DIR/.env"
+    echo "0.0.0.0" > "$TEST_TEMP_DIR/port_addr"
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR exposure: pass'* ]]
+}
+
+@test "exposure: rtpengine control ports on the host network are judged from ss, by process name" {
+    setup_healthy_internal
+    stub_ss 'udp   UNCONN 0      0      0.0.0.0:22222      0.0.0.0:*  users:(("rtpengine",pid=7,fd=9))
+tcp   LISTEN 0      128    0.0.0.0:9101       0.0.0.0:*  users:(("rtpengine",pid=7,fd=10))'
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR exposure: warn listening beyond loopback: 0.0.0.0:22222 0.0.0.0:9101'* ]]
+
+    # the same ports held by a different process are not ours
+    stub_ss 'tcp   LISTEN 0      128    0.0.0.0:9101       0.0.0.0:*  users:(("someotherd",pid=8,fd=3))'
+    run_doctor
+    [[ "$output" == *'DOCTOR exposure: pass'* ]]
+
+    # loopback, including the IPv4-mapped spelling (built in two pieces: it is not typed as one literal), is fine
+    local mapped='[::''ffff:127.0.0.1]'
+    stub_ss "udp   UNCONN 0      0      127.0.0.1:22222    0.0.0.0:*  users:((\"rtpengine\",pid=7,fd=9))
+tcp   LISTEN 0      128    ${mapped}:9101  [::]:*  users:((\"rtpengine\",pid=7,fd=10))"
+    run_doctor
+    [[ "$output" == *'DOCTOR exposure: pass'* ]]
+
+    # IPv6 loopback
+    stub_ss 'udp   UNCONN 0      0      [::1]:22222        [::]:*  users:(("rtpengine",pid=7,fd=9))
+tcp   LISTEN 0      128    [::1]:9101         [::]:*  users:(("rtpengine",pid=7,fd=10))'
+    run_doctor
+    [[ "$output" == *'DOCTOR exposure: pass'* ]]
+
+    # and an IPv6 wildcard is exposed
+    stub_ss 'tcp   LISTEN 0      128    [::]:9101          [::]:*  users:(("rtpengine",pid=7,fd=10))'
+    run_doctor
+    [[ "$output" == *'DOCTOR exposure: warn listening beyond loopback: [::]:9101'* ]]
+}
+
+@test "exposure and redis-auth skip when the stack is not running" {
+    setup_healthy_internal
+    stub_docker_doctor stack-down
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR exposure: skip stack not running'* ]]
+    [[ "$output" == *'DOCTOR redis-auth: skip stack not running'* ]]
+}
+
+@test "redis-auth: a redis that answers PING without credentials warns, one that answers NOAUTH passes" {
+    setup_healthy_internal
+    run_doctor
+    [[ "$output" == *'DOCTOR redis-auth: pass'* ]]
+
+    stub_docker_doctor redis-noauth
+    run_doctor
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *'DOCTOR redis-auth: warn redis accepts unauthenticated commands'* ]]
+    [[ "$output" == *'FIX redis-auth: add REDIS_PASSWORD to .env'* ]]
+
+    stub_docker_doctor redis-unreachable
+    run_doctor
+    [[ "$output" == *'DOCTOR redis-auth: skip cannot ask redis'* ]]
+}
+
+@test "redis-auth: the probe runs without REDISCLI_AUTH so the container's own credentials cannot answer for it" {
+    setup_healthy_internal
+    cp "$MOCK_BIN_DIR/docker" "$MOCK_BIN_DIR/docker.real"
+    mock_command_script "docker" 'echo "$*" >> "'"$TEST_TEMP_DIR"'/docker_calls.log"; exec "'"$MOCK_BIN_DIR"'/docker.real" "$@"'
+
+    run_doctor
+
+    grep -q "unset REDISCLI_AUTH; exec redis-cli ping" "$TEST_TEMP_DIR/docker_calls.log"
+}
 
 @test "grammar: every DOCTOR/FIX line matches the contract and counters exclude skips" {
     setup_healthy_internal
@@ -608,7 +758,7 @@ setup_healthy_external() {
     [[ "$output" == *'FIX docker: sudo systemctl start docker'* ]]
     [[ "$output" == *'DOCTOR compose-version: skip docker unavailable'* ]]
     [[ "$output" == *'DOCTOR compose-network: skip docker unavailable'* ]]
-    for name in containers rabbitmq-plugin queue-consumers proxy-netns database realm test-data; do
+    for name in containers exposure redis-auth rabbitmq-plugin queue-consumers proxy-netns database realm test-data; do
         [[ "$output" == *"DOCTOR $name: skip docker unavailable"* ]]
     done
     # FIX lines appear exactly once; the summary re-list is indented, non-FIX

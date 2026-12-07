@@ -339,7 +339,7 @@ validate_env() {
         local komodo_key
         for komodo_key in HOST_EXTERNAL_IP API_SSL_CERT_BASE64 API_SSL_PRIVKEY_BASE64 \
             GOOGLE_APPLICATION_CREDENTIALS OPENAI_API_KEY BASE_DOMAIN \
-            DOMAIN_NAME_EXTENSION WEB_REVERSE_PROXY VOIPBIN_SANDBOX_DEV_SEED; do
+            DOMAIN_NAME_EXTENSION WEB_REVERSE_PROXY VOIPBIN_SANDBOX_DEV_SEED REDIS_PASSWORD; do
             printf -v "$komodo_key" '%s' "$(get_env_var "$PROJECT_DIR/.env" "$komodo_key")"
         done
     fi
@@ -374,6 +374,13 @@ validate_env() {
         log_info "OpenAI API key: configured"
     else
         warnings+=("OPENAI_API_KEY not set - AI features won't work")
+    fi
+
+    # Redis authentication: a compose file that sets requirepass from
+    # REDIS_PASSWORD starts Redis without a password when the value is empty
+    # (an .env from before the key existed). Not an error: the stack works, but say so.
+    if grep -q -- '--requirepass' "$PROJECT_DIR/docker-compose.yml" 2>/dev/null && [ -z "$REDIS_PASSWORD" ]; then
+        warnings+=("REDIS_PASSWORD is empty: Redis runs without authentication (README.md, \"Data services on loopback and the Redis password\")")
     fi
 
     # Check domain configuration

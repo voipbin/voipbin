@@ -94,7 +94,7 @@ ENV_HOST_ONLY = (
 # Container keys that init.sh always writes non-empty:
 # (keys init.sh writes into .env) & (compose "${KEY" references)
 #   - the five host-only keys - keys whose literal value in init.sh is empty.
-# 48 keys; the four certificate keys may be empty in external mode (see
+# 49 keys; the four certificate keys may be empty in external mode (see
 # required_vars_missing). A unit test pins this tuple to init.sh and compose.
 KOMODO_REQUIRED_VARS = (
     "AI_CONFIG_ENCRYPTION_KEYS",
@@ -138,6 +138,7 @@ KOMODO_REQUIRED_VARS = (
     "RABBITMQ_DEFAULT_PASS",
     "RABBITMQ_DEFAULT_USER",
     "RAG_TOP_K",
+    "REDIS_PASSWORD",
     "REGISTRAR_DOMAIN",
     "REGISTRAR_URL",
     "RTPENGINE_EXTERNAL_IP",

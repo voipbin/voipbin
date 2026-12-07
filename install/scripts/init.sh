@@ -923,6 +923,12 @@ main() {
     RABBITMQ_DEFAULT_PASS=$(generate_random_key)
     log_info "  Generated RABBITMQ_DEFAULT_PASS"
 
+    # Redis requirepass. Redis keeps no password in its data files, so a
+    # regenerated value only needs the containers recreated. 64 hex characters
+    # stay inside what Kamailio accepts for REDIS_CACHE_PASSWORD.
+    REDIS_PASSWORD=$(generate_random_key)
+    log_info "  Generated REDIS_PASSWORD"
+
     # Shared token for Kamailio's provider probe API
     # (KAMAILIO_INTERNAL_ADDR:5060/tcp only).
     # kamailio and kamailio-proxy both read this same value - generated
@@ -1170,6 +1176,7 @@ DATABASE_ASTERISK_USERNAME=$DATABASE_ASTERISK_USERNAME
 DATABASE_ASTERISK_PASSWORD=$DATABASE_ASTERISK_PASSWORD
 RABBITMQ_DEFAULT_USER=$RABBITMQ_DEFAULT_USER
 RABBITMQ_DEFAULT_PASS=$RABBITMQ_DEFAULT_PASS
+REDIS_PASSWORD=$REDIS_PASSWORD
 KAMAILIO_PROBE_TOKEN=$KAMAILIO_PROBE_TOKEN
 AMI_USERNAME=$AMI_USERNAME
 AMI_PASSWORD=$AMI_PASSWORD

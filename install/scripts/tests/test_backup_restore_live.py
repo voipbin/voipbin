@@ -67,6 +67,16 @@ mysql("CREATE TABLE IF NOT EXISTS bin_manager.t7_marker (id INT PRIMARY KEY, not
       "REPLACE INTO bin_manager.t7_marker VALUES (1,'pre-backup-state');")
 subprocess.run(["docker", "exec", REDIS, "redis-cli", "SET", "t8stale", "should-be-flushed"],
                capture_output=True)
+# with a password the container authenticates for us (REDISCLI_AUTH). A failed SET would make the
+# "key was flushed" check below pass for the wrong reason, so the precondition is checked here.
+_seeded = subprocess.run(["docker", "exec", REDIS, "redis-cli", "GET", "t8stale"],
+                         capture_output=True, text=True).stdout.strip()
+check("T8 precondition: the stale key is really set before the restore", _seeded == "should-be-flushed", repr(_seeded))
+_noauth = subprocess.run(["docker", "exec", REDIS, "sh", "-c", "unset REDISCLI_AUTH; redis-cli ping"],
+                         capture_output=True, text=True).stdout
+_has_pw = subprocess.run(["docker", "exec", REDIS, "sh", "-c", 'test -n "$REDIS_PASSWORD"']).returncode == 0
+check("T8 a redis with a password answers NOAUTH without credentials (skipped when the stack has no password)",
+      (not _has_pw) or "NOAUTH" in _noauth, repr(_noauth))
 
 # --- T7 backup ---
 ts = cli._do_backup(WORKTREE)

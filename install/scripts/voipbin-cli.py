@@ -2262,7 +2262,7 @@ KOMODO_CORE_WAIT = 60  # seconds to wait for core after a restore
 ENV_CHECK_EXEMPT = (
     # compose-internal-default
     "DB_HOST", "DB_PORT", "REDIS_HOST", "REDIS_PORT", "RABBITMQ_HOST", "RABBITMQ_PORT",
-    "KAMAILIO_DB_HOST", "KAMAILIO_REDIS_HOST", "RTPENGINE_PORT_MIN", "RTPENGINE_PORT_MAX",
+    "KAMAILIO_DB_HOST", "KAMAILIO_REDIS_HOST", "DATA_BIND_ADDRESS", "RTPENGINE_PORT_MIN", "RTPENGINE_PORT_MAX",
     "RTPENGINE_LISTEN_HTTP", "SCHEDULE_BACKUP_HOST_DIR",
     # dead
     "RTPENGINE_INTERFACE",
@@ -3610,7 +3610,7 @@ class VoIPBinCLI:
                 ("SIP (TLS)", f"{host_ip}:5061"),
                 ("SIP (WSS)", f"wss://{host_ip}:443"),
             ],
-            "rtpengine": [("RTPEngine", f"{host_ip}:22222")],
+            "rtpengine": [("RTPEngine", "127.0.0.1:22222")],
             "ast-registrar": [("Asterisk Registrar", f"{host_ip}:5082")],
             "ast-call": [("Asterisk Call", f"{host_ip}:5080")],
         }
@@ -9098,8 +9098,16 @@ Type 'registrar <subcommand> help' for more details.
         # for up to a day (and Redis is AOF-persistent now).
         if redis_container in running_names:
             print(f"\n{blue('==>')} Flushing Redis cache...")
-            rc = subprocess.call(f"docker exec {shlex.quote(redis_container)} redis-cli FLUSHALL", shell=True)
+            # redis-cli exits 0 on a NOAUTH answer, so success is the OK reply, not the exit code.
+            # The container carries its own credentials (REDISCLI_AUTH) when the compose file sets a password.
+            flush = subprocess.run(["docker", "exec", redis_container, "redis-cli", "FLUSHALL"],
+                                   capture_output=True, text=True, errors="replace")
+            rc = flush.returncode
+            if rc == 0 and "OK" not in (flush.stdout or "").split():
+                rc = 1
             if rc != 0:
+                for reply in ((flush.stdout or "") + (flush.stderr or "")).strip().splitlines()[:2]:
+                    print(f"    {reply.strip()}")
                 print(f"  {yellow('!')} Redis FLUSHALL failed - flush manually before starting services:")
                 print("    docker exec voipbin-redis redis-cli FLUSHALL")
             else:
@@ -9135,6 +9143,7 @@ Type 'registrar <subcommand> help' for more details.
                 if km == "adopted":
                     self._restore_komodo_partial()
                 return
+            self._restore_redis_password_notice(project_dir, km)
         cfg_dir = os.path.join(backup_dir, "config")
         if os.path.isdir(cfg_dir):
             print(f"  Note: certs/ and versions.lock copies are available in backups/{ts}/config/")
@@ -9161,6 +9170,23 @@ Type 'registrar <subcommand> help' for more details.
         self.last_rc = 1
         print(f"  {yellow('!')} The Komodo state was already restored from this backup. Run the same restore")
         print("    again before 'voipbin start'; starting now mixes new Komodo values with the old data.")
+
+    def _restore_redis_password_notice(self, project_dir, km):
+        """After the .env restore: warn when the restored .env has no REDIS_PASSWORD but the
+        live compose file sets requirepass from it (a backup taken before the key existed).
+        Redis then starts without a password, as it did when that backup was made. Values are
+        never printed. Komodo installs keep the key in a Variable, which the restore handles."""
+        if km != "none":
+            return
+        try:
+            with open(os.path.join(project_dir, "docker-compose.yml"), encoding="utf-8", errors="replace") as f:
+                uses = "--requirepass" in f.read()
+        except OSError:
+            return
+        if uses and not read_env_file_var(project_dir, "REDIS_PASSWORD"):
+            print(f"  {yellow('!')} The restored .env has no REDIS_PASSWORD, so Redis will start without a password.")
+            print("    The previous .env is kept as .env.pre-restore: copy its REDIS_PASSWORD line back into .env")
+            print("    (README.md, \"Data services on loopback and the Redis password\").")
 
     def _restore_komodo_precheck(self, backup_dir):
         """Checks before anything is changed. Returns a problem text or None."""

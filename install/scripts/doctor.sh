@@ -767,6 +767,92 @@ check_containers() {
     fi
 }
 
+# db, redis, rabbitmq and the rtpengine control sockets are meant to
+# listen on loopback only (docker-compose.yml.dist). An install made before that
+# keeps its live compose file (copy-once), so this check tells it apart. It
+# only warns: nothing about the exposure stops the stack from working.
+# db/redis/rabbitmq: judged from what docker published (`docker port`), not from
+# ss, because a docker daemon with userland-proxy off has no docker-proxy
+# listener for ss to show. rtpengine runs on the host network: judged from ss.
+# A DATA_BIND_ADDRESS set in .env is a deliberate choice (state layer on its own
+# host) and is not reported for the three services that follow it.
+# Normalise one bind address to "loopback", "wildcard" or the address itself.
+doctor_bind_class() {
+    local a="$1"
+    a="${a%\%*}"; a="${a#[}"; a="${a%]}"
+    case "$a" in
+        127.*|::1|::ffff:127.*) echo loopback ;;
+        0.0.0.0|\*|::|"") echo wildcard ;;
+        *) echo "$a" ;;
+    esac
+}
+
+check_data_exposure() {
+    if ! runtime_gate exposure; then runtime_gate redis-auth || true; return; fi
+    if [[ "$DOCTOR_OS" == "macos" ]]; then
+        doctor_result exposure skip "unsupported on macos"; doctor_result redis-auth skip "unsupported on macos"; return
+    fi
+    local running_services configured exposed=() judged=0 svc ports id line cport addr class line_addr
+    running_services=$(cd "$PROJECT_DIR" && COMPOSE_PROFILES="$DOCTOR_PROFILES" docker compose ps --status running --format '{{.Service}}' 2>/dev/null)
+    configured=$(get_env_var "$ENV_FILE" DATA_BIND_ADDRESS)
+    if [[ -n "$configured" ]]; then configured=$(doctor_bind_class "$configured"); else configured="loopback"; fi  # unset means the compose default
+    for svc in db:3306 redis:6379 rabbitmq:5672,15672; do
+        ports="${svc#*:}"; svc="${svc%%:*}"
+        grep -qx "$svc" <<< "$running_services" || continue
+        id=$(cd "$PROJECT_DIR" && COMPOSE_PROFILES="$DOCTOR_PROFILES" docker compose ps -q "$svc" 2>/dev/null | head -1)
+        [[ -n "$id" ]] || continue
+        while IFS= read -r line; do
+            [[ "$line" == *"->"* ]] || continue
+            cport="${line%%/*}"                                      # 6379 from "6379/tcp -> 127.0.0.1:6379"
+            [[ ",$ports," == *",$cport,"* ]] || continue
+            line_addr="${line##*-> }"; line_addr="${line_addr%:*}"   # last ':' separates the port, IPv6 stays intact
+            class=$(doctor_bind_class "$line_addr")
+            judged=$((judged + 1))
+            [[ "$class" == "loopback" ]] && continue
+            # a deliberate DATA_BIND_ADDRESS (not for the management UI, which is always loopback)
+            if [[ "$cport" != "15672" && "$configured" != "loopback" && "$class" == "$configured" ]]; then continue; fi
+            exposed+=("$line_addr:$cport")
+        done < <(docker port "$id" 2>/dev/null)
+    done
+    if grep -qx rtpengine <<< "$running_services" && command -v ss &> /dev/null; then
+        local addrport procfield port proc
+        while read -r addrport procfield; do
+            [[ "$addrport" == *:* ]] || continue
+            port="${addrport##*:}"; addr="${addrport%:*}"
+            [[ "$port" == "9101" || "$port" == "22222" ]] || continue
+            proc=$(sed -n 's/.*users:((\"\([^"]*\)\".*/\1/p' <<< "$procfield")
+            [[ -z "$proc" || "$proc" == "rtpengine" ]] || continue
+            judged=$((judged + 1))
+            class=$(doctor_bind_class "$addr")
+            [[ "$class" == "loopback" ]] && continue
+            exposed+=("$addr:$port")
+        done < <(ss -tulnp 2>/dev/null | awk 'NR>1 && $5 ~ /:/ {print $5, $7}')
+    fi
+    if [[ ${#exposed[@]} -gt 0 ]]; then
+        doctor_warn exposure "listening beyond loopback: ${exposed[*]}" "see README.md \"Data services on loopback and the Redis password\" (data services on 127.0.0.1); if DATA_BIND_ADDRESS is deliberate, restrict the ports with a firewall; run as root so the rtpengine ports can be attributed"
+    elif [[ "$judged" -gt 0 ]]; then
+        doctor_result exposure pass "db, redis, rabbitmq and rtpengine control ports listen on loopback only"
+    else
+        doctor_result exposure skip "no published data ports to inspect"
+    fi
+
+    # An empty answer to PING without credentials is the unauthenticated case; REDISCLI_AUTH is
+    # removed so the container's own credentials do not answer for us. Text decides, not the exit code.
+    if grep -qx redis <<< "$running_services"; then
+        local ping
+        ping=$(cd "$PROJECT_DIR" && COMPOSE_PROFILES="$DOCTOR_PROFILES" docker compose exec -T redis sh -c 'unset REDISCLI_AUTH; exec redis-cli ping' 2>&1)
+        if grep -q NOAUTH <<< "$ping"; then
+            doctor_result redis-auth pass "redis requires authentication"
+        elif grep -q PONG <<< "$ping"; then
+            doctor_warn redis-auth "redis accepts unauthenticated commands" "add REDIS_PASSWORD to .env and recreate the stack, see README.md \"Data services on loopback and the Redis password\""
+        else
+            doctor_result redis-auth skip "cannot ask redis"
+        fi
+    else
+        doctor_result redis-auth skip "redis is not running"
+    fi
+}
+
 # Mirrors t_infra T4b. VOIP-1278 failure mode: the first boot needs network
 # access to fetch the delayed_message .ez.
 check_rabbitmq_plugin() {
@@ -997,6 +1083,7 @@ main() {
 
     # Category 3 - runtime pathology
     check_containers
+    check_data_exposure
     check_rabbitmq_plugin
     check_queue_consumers
     check_proxy_netns

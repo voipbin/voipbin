@@ -47,7 +47,7 @@
     "voipbin/voip-asterisk-conference": "sha256:250881ae43e93238a4c66774bf7cbc7daea364c7d7ab5899c31a128fa344cc0e",
     "voipbin/voip-asterisk-proxy": "sha256:7a88835053ef2f268fc3e7e20c922de9e57944877851bdc0ca6819d0617c37ac",
     "voipbin/voip-asterisk-registrar": "sha256:8ca9db325b34bc03b5365f9a2492f7163ca2383802856b4af1f0fc5b7f7b6d71",
-    "voipbin/voip-kamailio": "sha256:d55e56e6d0d562102157fc5368f0cf4f78eb91c8148573bf90ac1fb3d1813088",
+    "voipbin/voip-kamailio": "sha256:9a4c73d3484a16688a9eb2cd523c4c25978b85ca5e9842238c2042eb6f1a50ad",
     "voipbin/voip-kamailio-proxy": "sha256:b4a0adad350d42aa3fd5a8eca95492a0bfbc056f76f84ea149fa44d378573f59",
     "voipbin/voip-rtpengine": "sha256:8b0635b08c4d62651a648a22a1d85b9a44b029599478cb88814eb8ed1005430d"
   },
@@ -92,7 +92,7 @@
     "voipbin/voip-asterisk-conference": "f8c319b28cd82e3733f40626c1794929bb24510b",
     "voipbin/voip-asterisk-proxy": "47cbf6a6d00fa13da091b85390a4ecc36faa1621",
     "voipbin/voip-asterisk-registrar": "f8c319b28cd82e3733f40626c1794929bb24510b",
-    "voipbin/voip-kamailio": "dcd41ed3b1206ee5a901b45efd6cc57ea8eaed2b",
+    "voipbin/voip-kamailio": "6aa5dd9b3bb96da4a235c629147966dc5f36ba51",
     "voipbin/voip-kamailio-proxy": "d91b6cd187ef86e04a41e07f9dffcfd7b80dd7ae",
     "voipbin/voip-rtpengine": "0467cf178933a0f9179e4fd5761bc2f6ffd296a9"
   },

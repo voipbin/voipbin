@@ -1661,6 +1661,34 @@ exit 0'
     [[ "$token" =~ ^[A-Za-z0-9._~-]{16,128}$ ]]
 }
 
+@test "init.sh generates REDIS_PASSWORD (64 hex characters, a value Kamailio accepts) and keeps it out of the log" {
+    load_init_functions
+    mock_ip_route "192.168.1.100"
+    mock_command_script "mkcert" '
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -cert-file) echo "stub-cert" > "$2"; shift 2 ;;
+        -key-file) echo "stub-key" > "$2"; shift 2 ;;
+        -CAROOT) echo "/stub/caroot"; exit 0 ;;
+        -check) exit 0 ;;
+        -install) exit 0 ;;
+        *) shift ;;
+    esac
+done
+exit 0'
+
+    run main --yes
+
+    [[ "$status" -eq 0 ]]
+    local pw
+    pw="$(grep '^REDIS_PASSWORD=' "$TEST_TEMP_DIR/.env" | cut -d= -f2-)"
+    [[ "$pw" =~ ^[0-9a-f]{64}$ ]]
+    [[ "$pw" =~ ^[A-Za-z0-9_.~+/-]{1,256}$ ]]   # the character set generate_defines.py accepts
+    # the value never reaches the log
+    [[ "$output" != *"$pw"* ]]
+    [[ "$output" == *"Generated REDIS_PASSWORD"* ]]
+}
+
 # =============================================================================
 # .env permission hardening (VOIP-1275 follow-up): .env carries real,
 # randomly generated credentials (MySQL/RabbitMQ/AMI/Postgres/JWT), so it
