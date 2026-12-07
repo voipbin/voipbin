@@ -468,7 +468,7 @@ teardown() {
 
     assert_equal "$DERIVED_API_URL" "https://api.voipbin.test:8443/"
     assert_equal "$DERIVED_WEBSOCKET_URL" "wss://api.voipbin.test:8443/v1.0/ws"
-    assert_equal "$DERIVED_REGISTRAR_URL" "wss://sip.voipbin.test:5066"
+    assert_equal "$DERIVED_REGISTRAR_URL" "wss://reg.voipbin.test"
     assert_equal "$DERIVED_REGISTRAR_DOMAIN" "reg.voipbin.test"
     assert_equal "$DERIVED_CONFERENCE_URL" "wss://conference.voipbin.test"
     assert_equal "$DERIVED_CONFERENCE_DOMAIN" "conference.voipbin.test"
@@ -504,7 +504,7 @@ teardown() {
     assert_equal "$DERIVED_EMAIL_VERIFY_BASE_URL" "https://api.example.com"
     assert_equal "$DERIVED_API_PUBLIC_BASE_URL" "https://api.example.com"
     # Unaffected: SIP/conference URLs never went through :8443 in the first place
-    assert_equal "$DERIVED_REGISTRAR_URL" "wss://sip.example.com:5066"
+    assert_equal "$DERIVED_REGISTRAR_URL" "wss://reg.example.com"
     assert_equal "$DERIVED_CONFERENCE_URL" "wss://conference.example.com"
 }
 

@@ -93,7 +93,7 @@ make_env_fixture() {
     [[ "$output" == *'VOIPBIN_CERTS: status=ok'* ]]
 }
 
-@test "cert covering the six names but not *.reg warns about direct-realm devices" {
+@test "cert covering the six names but not *.reg warns about the Talk web softphone and direct-realm devices" {
     make_cert noreg "DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:reg.example.com"
 
     run bash "$SCRIPTS_DIR/install-certs.sh" --check-only --domain example.com \
@@ -101,6 +101,7 @@ make_env_fixture() {
 
     [[ "$status" -eq 0 ]]
     [[ "$output" == *'does not cover *.reg.example.com'* ]]
+    [[ "$output" == *'Talk web softphone'* ]]
     [[ "$output" == *'outbound proxy sip.example.com are unaffected'* ]]
 }
 

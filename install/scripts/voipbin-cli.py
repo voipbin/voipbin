@@ -5737,13 +5737,13 @@ Type 'registrar <subcommand> help' for more details.
             ]
         rows = [
             *web_rows,
-            (f"sip.{d}", kamailio_ip, "SIP signaling / WSS (:5060/:5066)"),
+            (f"sip.{d}", kamailio_ip, "SIP signaling / WSS (:5060/:5061/:443)"),
             (f"sip-service.{d}", kamailio_ip, "SIP surface"),
             (f"conference.{d}", kamailio_ip, "SIP surface"),
             (f"trunk.{d}", kamailio_ip, "SIP trunking"),
             (f"pstn.{d}", kamailio_ip, "PSTN gateway"),
             (f"reg.{d}", kamailio_ip, "Apex reg name (not covered by the wildcard)"),
-            (f"*.reg.{d}", kamailio_ip, "Per-customer SIP realm resolution"),
+            (f"*.reg.{d}", kamailio_ip, "Per-customer SIP realm resolution and Talk WSS (:443)"),
         ]
         for record, target, purpose in rows:
             print(f"  {record:<28} {'A':<6} {target:<18} {purpose}")

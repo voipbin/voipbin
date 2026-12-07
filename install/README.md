@@ -847,13 +847,13 @@ domain, and the targets with your actual IPs):
 | `admin.example.com` | A | Host IP | Admin Console (:3003) |
 | `meet.example.com` | A | Host IP | Meet (:3004) |
 | `talk.example.com` | A | Host IP | Talk (:3005) |
-| `sip.example.com` | A | Kamailio external IP | SIP signaling / WSS (:5060/:5066) |
+| `sip.example.com` | A | Kamailio external IP | SIP signaling / WSS (:5060/:5061/:443) |
 | `sip-service.example.com` | A | Kamailio external IP | SIP surface |
 | `conference.example.com` | A | Kamailio external IP | SIP surface |
 | `trunk.example.com` | A | Kamailio external IP | SIP trunking |
 | `pstn.example.com` | A | Kamailio external IP | PSTN gateway |
 | `reg.example.com` | A | Kamailio external IP | Apex reg name. Passed to the web clients as `REGISTRAR_DOMAIN` and **not** covered by the wildcard below |
-| `*.reg.example.com` | A | Kamailio external IP | Per-customer SIP realm resolution (devices resolving the realm domain directly) |
+| `*.reg.example.com` | A | Kamailio external IP | Per-customer SIP realm resolution (devices resolving the realm domain directly) and Talk WSS (:443) |
 
 TTL guidance: a short TTL (300s or less) while setting up makes mistakes
 cheap to fix; raise it once `check-install.sh` passes.
@@ -875,8 +875,10 @@ domain and IPs substituted.
 VoIPBin installs whatever certificate you bring (`--tls byo`). The
 certificate must cover `api.`, `sip.`, `sip-service.`, `conference.`,
 `trunk.`, and `reg.` of your domain; a wildcard covers all six.
-`*.reg.example.com` is additionally recommended for SIP devices that
-resolve the realm domain directly.
+`*.reg.example.com` is also needed by the Talk web softphone (it connects
+to `<customer-id>.reg.example.com`; `install-certs.sh` only warns when it
+is missing) and recommended for SIP devices that resolve the realm domain
+directly.
 
 A wildcard requires the DNS-01 challenge (HTTP-01 cannot issue wildcards):
 

@@ -686,7 +686,7 @@ udp   UNCONN 0      0      0.0.0.0:53         0.0.0.0:*  users:(("dnsmasq",pid=5
     run_doctor
 
     [[ "$status" -eq 0 ]]
-    [[ "$output" == *'DOCTOR ports: pass no conflicting listeners on 53 5060 5061 5066 8443 3003-3005 80 443'* ]]
+    [[ "$output" == *'DOCTOR ports: pass no conflicting listeners on 53 5060 5061 8443 3003-3005 80 443'* ]]
 }
 
 @test "external without WEB_REVERSE_PROXY: a listener on 443 is not our business, ports passes" {

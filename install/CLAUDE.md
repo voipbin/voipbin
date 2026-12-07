@@ -332,10 +332,10 @@ domain; `voipbin dns` prints this table with actual values substituted:
 |---|---|---|---|
 | `api.<d>` | A | Host IP | REST API + WebSocket (:8443) |
 | `admin.<d>` / `meet.<d>` / `talk.<d>` | A | Host IP | Web UIs (:3003/:3004/:3005) |
-| `sip.<d>` | A | Kamailio external IP | SIP signaling / WSS (:5060/:5066) |
+| `sip.<d>` | A | Kamailio external IP | SIP signaling / WSS (:5060/:5061/:443) |
 | `sip-service.<d>`, `conference.<d>`, `trunk.<d>`, `pstn.<d>` | A | Kamailio external IP | SIP surfaces |
 | `reg.<d>` | A | Kamailio external IP | Apex reg name, **not** covered by the wildcard below |
-| `*.reg.<d>` | A | Kamailio external IP | Per-customer SIP realm resolution |
+| `*.reg.<d>` | A | Kamailio external IP | Per-customer SIP realm resolution and Talk WSS (:443) |
 
 Host IP and Kamailio IP are two distinct addresses on the same subnet;
 external mode targets directly-routable hosts (single-public-IP NAT
@@ -683,7 +683,7 @@ Key variables:
 | `BASE_HOSTNAME` | Base hostname for frontend apps (default: `voipbin.test`) |
 | `API_URL` | API endpoint URL for admin/talk (default: `https://api.voipbin.test:8443/`) |
 | `WEBSOCKET_URL` | WebSocket URL for admin/talk (default: `wss://api.voipbin.test:8443/v1.0/ws`) |
-| `REGISTRAR_URL` | SIP registrar WebSocket URL for talk (default: `wss://sip.voipbin.test:5066`) |
+| `REGISTRAR_URL` | SIP registrar WebSocket URL for talk (default: `wss://reg.voipbin.test`; a newer square-talk may connect to this host as is) |
 | `REGISTRAR_DOMAIN` | SIP registrar domain for admin/talk (default: `reg.voipbin.test`) |
 | `CONFERENCE_URL` | Conference WebSocket URL for meet (default: `wss://conference.voipbin.test`) |
 | `CONFERENCE_DOMAIN` | Conference domain for meet (default: `conference.voipbin.test`) |
