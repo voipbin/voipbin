@@ -309,6 +309,10 @@ def install_stubs(project_dir, setup_rc=0):
     fake = os.path.join(TMP, "fake-komodo-setup.sh")
     write(fake, '#!/bin/bash\necho komodo-setup >> "%s"\nexit %d\n' % (calls, setup_rc), 0o755)
     os.environ[CLI.KOMODO_SETUP_ENV] = fake
+    # prepare-customer is replaced by a bash stub through the test-only override
+    fake_prepare = os.path.join(TMP, "fake-prepare.sh")
+    write(fake_prepare, '#!/bin/bash\necho prepare >> "%s"\necho "VOIPBIN_PREPARE: status=ok customer_id=c1 changed=none"\n' % calls, 0o755)
+    os.environ[CLI.PREPARE_SCRIPT_ENV] = fake_prepare
     return calls
 
 
@@ -328,8 +332,8 @@ def group_install():
         calls = install_stubs(d)
         rc, out = run_main(["install", "--yes", "--admin-email", "a@example.com", "--mode", "internal"])
         seq = calls_of(calls)
-        check("G1.1 order: doctor, init, komodo-setup, setup-host, start, create-admin",
-              rc == 0 and seq == ["doctor", "init", "komodo-setup", "setup-host", "start", "create-admin"], (rc, seq, out[-300:]))
+        check("G1.1 order: doctor, init, komodo-setup, setup-host, start, create-admin, prepare",
+              rc == 0 and seq == ["doctor", "init", "komodo-setup", "setup-host", "start", "create-admin", "prepare"], (rc, seq, out[-300:]))
         marks = re.findall(r"\[(\d)/(\d)\]", out)
         check("G1.2 steps are numbered [1/7] to [7/7]", marks == [(str(i), "7") for i in range(1, 8)], marks)
         i3 = out.index("[3/7]")
@@ -437,6 +441,7 @@ def group_install():
     finally:
         CLI.VoIPBinCLI._install_wait_and_verify = orig_verify
         os.environ.pop(CLI.KOMODO_SETUP_ENV, None)
+        os.environ.pop(CLI.PREPARE_SCRIPT_ENV, None)
 
 
 # ==============================================================================

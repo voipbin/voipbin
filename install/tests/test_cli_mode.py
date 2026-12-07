@@ -758,7 +758,7 @@ if [[ "$1 $2 $3" == "compose config --services" ]]; then printf "db\\nredis\\nap
 ''')
 
 
-def write_install_stubs(project_dir, tmp_dir, start_rc=0, admin_rc=0):
+def write_install_stubs(project_dir, tmp_dir, start_rc=0, admin_rc=0, prepare_rc=0):
     calls = os.path.join(tmp_dir, "install_calls.log")
     open(calls, "w").close()
     write_script_stub(project_dir, "doctor.sh",
@@ -778,6 +778,19 @@ exit 0''')
     with open(fake_setup, "w") as f:
         f.write(f'#!/bin/bash\necho komodo-setup >> "{calls}"\nexit ${{FAKE_KOMODO_SETUP_RC:-0}}\n')
     os.environ["VOIPBIN_KOMODO_SETUP"] = fake_setup
+    # prepare-customer is a Python script in the product; the tests replace it with a bash stub
+    # through the test-only override (it never sees a real stack)
+    fake_prepare = os.path.join(tmp_dir, "fake-prepare.sh")
+    with open(fake_prepare, "w") as f:
+        f.write(f'''#!/bin/bash
+echo "prepare $*" >> "{calls}"
+[[ ${{#VOIPBIN_ADMIN_PASSWORD}} -ge 20 ]] && echo "prepare-env-ok" >> "{calls}"
+echo "$VOIPBIN_ADMIN_PASSWORD" > "{tmp_dir}/prepare_pw_seen"
+echo "[prepare] progress line" >&2
+[[ {prepare_rc} -eq 1 ]] && {{ echo 'VOIPBIN_PREPARE: status=error reason="billing account not ready within 60s" customer_id=c1 changed=identity'; exit 1; }}
+echo "VOIPBIN_PREPARE: status=ok customer_id=c1 changed=identity,permission,plan,outbound_config"
+''')
+    os.environ["VOIPBIN_PREPARE_SCRIPT"] = fake_prepare
     write_script_stub(project_dir, "start.sh", f'echo start >> "{calls}"\nexit {start_rc}')
     write_script_stub(project_dir, "create-admin.sh", f'''echo "create-admin $*" >> "{calls}"
 [[ ${{#VOIPBIN_ADMIN_PASSWORD}} -ge 20 ]] && echo "password-env-ok" >> "{calls}"
@@ -918,10 +931,11 @@ def test_install_noninteractive_happy_path_and_failure(cli_module, tmp_dir, stub
                                         "--admin-password-file", pw_file, "--mode", "internal"], stdin_text="")
         assert rc == 0, (rc, out)
         assert last_line(out) == ("VOIPBIN_INSTALL: status=ok state=installed admin=admin@example.com "
-                                  "url=http://admin.voipbin.test:3003"), last_line(out)
+                                  "url=http://admin.voipbin.test:3003 pstn=ok"), last_line(out)
         with open(calls) as f:
             seq = [l.split()[0] for l in f.read().splitlines()]
-        assert seq == ["doctor", "init", "komodo-setup", "setup-host", "start", "create-admin", "password-env-ok"], seq
+        assert seq == ["doctor", "init", "komodo-setup", "setup-host", "start", "create-admin", "password-env-ok",
+                       "prepare", "prepare-env-ok"], seq
         with open(calls) as f:
             assert "init --yes --mode internal" in f.read()
         st = os.stat(pw_file)
@@ -934,6 +948,10 @@ def test_install_noninteractive_happy_path_and_failure(cli_module, tmp_dir, stub
         assert password not in out, "password printed although --admin-password-file was given"
         marker = cli_module.read_install_marker(os.path.join(project_dir, ".voipbin-installed"))
         assert marker.get("admin_email") == "admin@example.com" and "password" not in json_dump(marker)
+        assert marker.get("pstn_prepared") is True and marker.get("installed_at"), marker
+        with open(os.path.join(tmp_dir, "prepare_pw_seen")) as f:
+            assert f.read().strip() == password, "prepare did not get the generated admin password"
+        assert "PSTN" in out and "ready" in out
         # re-run: idempotent no-op
         rc, out = run_main(cli_module, ["install", "--yes", "--admin-email", "admin@example.com"], stdin_text="")
         assert rc == 0 and "state=already-installed" in last_line(out), out
@@ -1011,6 +1029,188 @@ def test_install_noninteractive_happy_path_and_failure(cli_module, tmp_dir, stub
         cli_module.VoIPBinCLI._install_wait_and_verify = orig_verify
         reset_docker_stub(stub_bin, log_path)
     print("ok test_install_noninteractive_happy_path_and_failure")
+
+
+def test_install_prepare_failure_paths(cli_module, tmp_dir, stub_bin, log_path):
+    """The install is done after the admin account; a failed PSTN preparation is an error
+    that keeps the admin password and says how to finish."""
+    orig_urls = cli_module.INSTALL_REACHABILITY_URLS
+    orig_verify = cli_module.VoIPBinCLI._install_wait_and_verify
+    cli_module.INSTALL_REACHABILITY_URLS = ()
+    cli_module.VoIPBinCLI._install_wait_and_verify = lambda self, d: (True, "3 containers", [], [])
+    try:
+        # with a password file: file kept, marker says pending, next command reuses the file
+        project_dir = fresh_project(tmp_dir, "p_prep_fail")
+        install_docker_stub(stub_bin, log_path)
+        write_install_stubs(project_dir, tmp_dir, prepare_rc=1)
+        pw_file = os.path.join(tmp_dir, "admin-password-pf")
+        if os.path.exists(pw_file):
+            os.remove(pw_file)
+        rc, out = run_main(cli_module, ["install", "--yes", "--admin-email", "admin@example.com",
+                                        "--admin-password-file", pw_file], stdin_text="")
+        line = last_line(out)
+        assert rc == 1 and line.startswith("VOIPBIN_INSTALL: status=error step=7"), (rc, line)
+        assert "install finished, PSTN preparation failed: billing account not ready within 60s" in line, line
+        assert f"sudo ./voipbin prepare-customer --admin-email admin@example.com --admin-password-file {pw_file}" in line, line
+        assert os.path.exists(pw_file), "the password file must survive a failed preparation"
+        marker = cli_module.read_install_marker(os.path.join(project_dir, ".voipbin-installed"))
+        assert marker.get("pstn_prepared") is False and marker.get("admin_email") == "admin@example.com", marker
+        # a second install run reports the open preparation instead of a clean success
+        rc, out = run_main(cli_module, ["install", "--yes", "--admin-email", "admin@example.com"], stdin_text="")
+        assert rc == 0 and last_line(out).endswith("state=already-installed admin=admin@example.com url=http://admin.voipbin.test:3003 pstn=pending"), last_line(out)
+        assert "sudo ./voipbin prepare-customer" in out
+        rc, out = run_main(cli_module, ["install", "--resume", "--yes", "--admin-email", "admin@example.com"], stdin_text="")
+        assert rc == 1 and "sudo ./voipbin prepare-customer" in last_line(out), last_line(out)
+
+        # without a password file the screen shows the only copy of the password on failure
+        project_dir = fresh_project(tmp_dir, "p_prep_fail2")
+        write_install_stubs(project_dir, tmp_dir, prepare_rc=1)
+        rc, out = run_main(cli_module, ["install", "--yes", "--admin-email", "admin@example.com"], stdin_text="")
+        assert rc == 1 and "Admin password" in out, out
+        with open(os.path.join(tmp_dir, "admin_pw_seen")) as f:
+            shown = f.read().strip()
+        assert out.count(shown) == 1, "the password must be printed exactly once"
+        assert "--admin-password-file" not in last_line(out), last_line(out)
+
+        # the script is missing: environment error, still no lost password
+        project_dir = fresh_project(tmp_dir, "p_prep_missing")
+        write_install_stubs(project_dir, tmp_dir)
+        os.environ["VOIPBIN_PREPARE_SCRIPT"] = os.path.join(tmp_dir, "no-such-prepare.sh")
+        try:
+            rc, out = run_main(cli_module, ["install", "--yes", "--admin-email", "admin@example.com"], stdin_text="")
+        finally:
+            os.environ["VOIPBIN_PREPARE_SCRIPT"] = os.path.join(tmp_dir, "fake-prepare.sh")
+        assert rc == 2 and "prepare-customer.py not found" in last_line(out) and "Admin password" in out, (rc, out)
+    finally:
+        cli_module.INSTALL_REACHABILITY_URLS = orig_urls
+        cli_module.VoIPBinCLI._install_wait_and_verify = orig_verify
+        reset_docker_stub(stub_bin, log_path)
+    print("ok test_install_prepare_failure_paths")
+
+
+def test_prepare_customer_command(cli_module, tmp_dir, stub_bin, log_path):
+    project_dir = fresh_project(tmp_dir, "p_prepcmd")
+    calls = write_install_stubs(project_dir, tmp_dir)
+    marker = os.path.join(project_dir, ".voipbin-installed")
+    pw = os.path.join(tmp_dir, "pc-pw")
+    with open(pw, "w") as f:
+        f.write("x" * 24 + "\r\n")
+
+    def seen():
+        with open(calls) as f:
+            return f.read().splitlines()
+
+    def reset():
+        open(calls, "w").close()
+
+    # no marker, no email -> error, nothing run
+    reset()
+    rc, out = run_main(cli_module, ["prepare-customer", "--admin-password-file", pw], stdin_text="")
+    assert rc == 1 and "admin email is unknown" in out and not seen(), (rc, out)
+    # explicit email, password file with CRLF stripped, no marker is created
+    rc, out = run_main(cli_module, ["prepare-customer", "--admin-email", "a@example.com", "--admin-password-file", pw], stdin_text="")
+    assert rc == 0, (rc, out)
+    assert last_line(out).startswith("VOIPBIN_PREPARE: status=ok"), out  # the result line stays the last line
+    assert "prepare --email a@example.com" in seen(), (rc, out, seen())
+    with open(os.path.join(tmp_dir, "prepare_pw_seen")) as f:
+        assert f.read() == "x" * 24 + "\n", "password file must be stripped of its line ending"
+    assert not os.path.exists(marker), "prepare-customer must not create a marker"
+    # the file wins over the environment
+    reset()
+    os.environ["VOIPBIN_ADMIN_PASSWORD"] = "y" * 24
+    try:
+        rc, out = run_main(cli_module, ["prepare-customer", "--admin-email", "a@example.com", "--admin-password-file", pw], stdin_text="")
+        with open(os.path.join(tmp_dir, "prepare_pw_seen")) as f:
+            assert f.read().startswith("x"), "file must win over VOIPBIN_ADMIN_PASSWORD"
+        # environment alone works
+        rc, out = run_main(cli_module, ["prepare-customer", "--admin-email", "a@example.com"], stdin_text="")
+        assert rc == 0, out
+        with open(os.path.join(tmp_dir, "prepare_pw_seen")) as f:
+            assert f.read().startswith("y")
+    finally:
+        os.environ.pop("VOIPBIN_ADMIN_PASSWORD", None)
+    # no password anywhere and no terminal -> error
+    reset()
+    rc, out = run_main(cli_module, ["prepare-customer", "--admin-email", "a@example.com"], stdin_text="")
+    assert rc == 1 and "no admin password" in out and not seen(), (rc, out)
+    # empty file -> error; missing file -> error; bad argument -> error
+    empty = os.path.join(tmp_dir, "pc-empty")
+    open(empty, "w").close()
+    rc, out = run_main(cli_module, ["prepare-customer", "--admin-email", "a@example.com", "--admin-password-file", empty], stdin_text="")
+    assert rc == 1 and "no admin password" in out
+    rc, out = run_main(cli_module, ["prepare-customer", "--admin-email", "a@example.com", "--admin-password-file", pw + ".nope"], stdin_text="")
+    assert rc == 1 and "cannot read" in out
+    rc, out = run_main(cli_module, ["prepare-customer", "--bogus"], stdin_text="")
+    assert rc == 1 and "unknown or incomplete" in out
+
+    # marker rules: email from the marker, pending -> prepared only for the marker admin,
+    # installed_at preserved, no secret in the marker
+    cli_module.write_install_marker(marker, "Admin@Example.com", pstn_prepared=False)
+    before = cli_module.read_install_marker(marker)
+    reset()
+    rc, out = run_main(cli_module, ["prepare-customer", "--admin-password-file", pw], stdin_text="")
+    assert rc == 0 and "prepare --email Admin@Example.com" in seen(), (rc, out, seen())
+    after = cli_module.read_install_marker(marker)
+    assert after["pstn_prepared"] is True and after["installed_at"] == before["installed_at"], (before, after)
+    cli_module.write_install_marker(marker, "Admin@Example.com", pstn_prepared=False)
+    rc, out = run_main(cli_module, ["prepare-customer", "--admin-email", "other@example.com", "--admin-password-file", pw], stdin_text="")
+    assert rc == 0 and cli_module.read_install_marker(marker)["pstn_prepared"] is False, "another customer must not clear the marker"
+    rc, out = run_main(cli_module, ["prepare-customer", "--admin-email", "admin@example.com", "--admin-password-file", pw], stdin_text="")
+    assert rc == 0 and cli_module.read_install_marker(marker)["pstn_prepared"] is True, "email match is case-insensitive"
+
+    # failure: exit code and result line pass through; marker stays pending
+    cli_module.write_install_marker(marker, "a@example.com", pstn_prepared=False)
+    write_install_stubs(project_dir, tmp_dir, prepare_rc=1)
+    rc, out = run_main(cli_module, ["prepare-customer", "--admin-password-file", pw], stdin_text="")
+    assert rc == 1 and 'VOIPBIN_PREPARE: status=error reason="billing account not ready' in out, (rc, out)
+    assert cli_module.read_install_marker(marker)["pstn_prepared"] is False
+    # script missing: exit code 2
+    os.environ["VOIPBIN_PREPARE_SCRIPT"] = os.path.join(tmp_dir, "no-such-prepare.sh")
+    try:
+        rc, out = run_main(cli_module, ["prepare-customer", "--admin-password-file", pw], stdin_text="")
+    finally:
+        os.environ["VOIPBIN_PREPARE_SCRIPT"] = os.path.join(tmp_dir, "fake-prepare.sh")
+    assert rc == 2 and "prepare-customer.py not found" in out, (rc, out)
+    # without the override the product script path is used
+    saved = os.environ.pop("VOIPBIN_PREPARE_SCRIPT")
+    try:
+        argv = cli_module.VoIPBinCLI.__new__(cli_module.VoIPBinCLI)._prepare_argv(project_dir)
+        assert argv is None  # the temp project has no scripts/prepare-customer.py
+        os.makedirs(os.path.join(project_dir, "scripts"), exist_ok=True)
+        open(os.path.join(project_dir, "scripts", "prepare-customer.py"), "w").close()
+        argv = cli_module.VoIPBinCLI.__new__(cli_module.VoIPBinCLI)._prepare_argv(project_dir)
+        assert argv == [sys.executable, os.path.join(project_dir, "scripts", "prepare-customer.py")], argv
+    finally:
+        os.environ["VOIPBIN_PREPARE_SCRIPT"] = saved
+    print("ok test_prepare_customer_command")
+
+
+def test_install_marker_rules(cli_module, tmp_dir):
+    path = os.path.join(tmp_dir, "marker-rules")
+    cli_module.write_install_marker(path, "a@example.com")
+    first = cli_module.read_install_marker(path)
+    assert "pstn_prepared" not in first and first["installed_at"], first
+    cli_module.write_install_marker(path, "a@example.com", pstn_prepared=False)
+    cli_module.write_install_marker(path, "a@example.com")
+    again = cli_module.read_install_marker(path)
+    assert again["pstn_prepared"] is False and again["installed_at"] == first["installed_at"], again
+    cli_module.write_install_marker(path, "a@example.com", pstn_prepared=True)
+    assert cli_module.read_install_marker(path)["pstn_prepared"] is True
+    assert not [n for n in os.listdir(tmp_dir) if n.startswith("marker-rules.tmp")], "temp file left behind"
+    # a write that fails removes its temp file and leaves the old marker
+    orig_replace = cli_module.os.replace
+    cli_module.os.replace = lambda a, b: (_ for _ in ()).throw(OSError("boom"))
+    try:
+        try:
+            cli_module.write_install_marker(path, "a@example.com", pstn_prepared=False)
+            assert False
+        except OSError:
+            pass
+    finally:
+        cli_module.os.replace = orig_replace
+    assert cli_module.read_install_marker(path)["pstn_prepared"] is True
+    assert not [n for n in os.listdir(tmp_dir) if n.startswith("marker-rules.tmp")]
+    print("ok test_install_marker_rules")
 
 
 def test_install_user_caroot(cli_module, tmp_dir):
@@ -2379,6 +2579,9 @@ def main():
         test_clean_requires_confirmation(cli_module, tmp_dir, stub_bin, log_path)
         test_install_entry_guards(cli_module, tmp_dir, stub_bin, log_path)
         test_install_noninteractive_happy_path_and_failure(cli_module, tmp_dir, stub_bin, log_path)
+        test_install_prepare_failure_paths(cli_module, tmp_dir, stub_bin, log_path)
+        test_prepare_customer_command(cli_module, tmp_dir, stub_bin, log_path)
+        test_install_marker_rules(cli_module, tmp_dir)
         test_install_provider_keys_step(cli_module, tmp_dir, stub_bin, log_path)
         test_classify_install_containers(cli_module)
         test_install_verify_timeouts_and_ping(cli_module, tmp_dir)
@@ -2411,6 +2614,7 @@ def main():
     finally:
         os.environ["PATH"] = prev_path
         os.environ.pop("VOIPBIN_KOMODO_SETUP", None)
+        os.environ.pop("VOIPBIN_PREPARE_SCRIPT", None)
         if prev_project_dir is None:
             os.environ.pop("VOIPBIN_PROJECT_DIR", None)
         else:
