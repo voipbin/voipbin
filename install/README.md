@@ -35,6 +35,7 @@
 - [Install Modes](#install-modes)
 - [External Mode (Real Domain)](#external-mode-real-domain)
   - [Hosting-provider routed IPs](#hosting-provider-routed-ips)
+- [Connecting a PSTN Carrier](#connecting-a-pstn-carrier)
 - [Web Applications](#web-applications)
 - [Technical Architecture](#technical-architecture)
 - [System Requirements](#system-requirements)
@@ -70,8 +71,9 @@ sudo ./voipbin install
 It runs six steps and prints one line per step: host checks (the same
 prerequisite checks as `doctor`), configuration (`init.sh`), host setup
 (`setup-host.sh`, shown and confirmed before anything changes), service
-start (`start.sh`), verification (waits up to 3 minutes for health checks)
-and the first admin account. Nothing has to be edited by hand first: every
+start (`start.sh`), verification (waits up to 3 minutes for health checks),
+the first admin account and the preparation of that customer for PSTN
+calls ([Connecting a PSTN Carrier](#connecting-a-pstn-carrier)). Nothing has to be edited by hand first: every
 secret and certificate is generated, and AI/TTS/messaging provider keys are
 optional (put them in `.env`: the install stores them in the services' stored
 configs after the verification step, or add them later and run
@@ -90,7 +92,13 @@ sudo ./voipbin install --yes --admin-email admin@example.com \
 The last output line is `VOIPBIN_INSTALL: status=ok ...` or
 `VOIPBIN_INSTALL: status=error step=<n> reason="..." next="..."`; the exit
 code is 0 on success, 1 for a usage or verification error and 2 for an
-environment error. Without `--admin-password-file` the password is printed
+environment error. A finished install ends with `... url=<url> pstn=ok`. When
+the install is complete but the PSTN preparation failed, the line is
+`status=error step=7 reason="install finished, PSTN preparation failed: ..."`
+with the `prepare-customer` command to run in `next=`; the install itself and
+the admin account work, and running `install` again reports
+`state=already-installed ... pstn=pending` until `prepare-customer` succeeds.
+Without `--admin-password-file` the password is printed
 once to stdout (with a warning, since logs keep it). `--admin-name <name>`
 sets the account name, and `--reset-admin-password` sets a new password when
 an account for that email already exists. External mode takes the
@@ -1112,6 +1120,150 @@ Docker-published database/broker ports (MySQL 3306, Redis 6379, RabbitMQ
 5672/15672) to the entire internet, since they reach containers via the
 same `forward` path — block those specific ports explicitly, before the
 bridge-allow rule, regardless of source.
+
+---
+
+## Connecting a PSTN Carrier
+
+This section takes a finished install to its first phone call over a carrier. The install itself does the preparation; what you add is your carrier trunk, your phone number and the network openings.
+
+### What the install prepares
+
+`sudo ./voipbin install` ends by running `prepare-customer` for the admin account it just created. An install made before this step gets the same result with one command (the admin password is only used to log in and is never changed):
+
+```bash
+sudo ./voipbin prepare-customer --admin-email admin@example.com --admin-password-file ~/admin-password
+# without --admin-password-file the command asks for the password on a terminal
+```
+
+It ensures the following for that customer and ends with a `VOIPBIN_PREPARE: status=ok customer_id=<id> changed=<list>` line (`changed=none` when nothing had to change; `status=error reason="..."` and exit code 1 when a step failed, with `changed=` listing what was already done):
+
+| Setting | State after the command |
+|---|---|
+| Identity verification | `verified`. A `rejected` customer is not touched and the command stops with an error. |
+| Admin agent permission | includes ProjectSuperAdmin and CustomerAdmin (permission value 33), needed to create providers, routes and the outbound config through the API. |
+| Billing plan | `unlimited` (a self-hosted install has no metering). The command waits for the billing account and fails when it never appears. |
+| Outbound config | created when missing, with every ISO 3166 country (251 lower-case codes, no wildcard) in `destination_whitelist`. An empty whitelist is filled the same way. A whitelist that already has entries is kept. |
+
+Run it again and you get the same state. It is a declarative "ensure" command, so running it **also puts back** what you changed on purpose: it raises the admin permission again, fills a whitelist you emptied to block calls, and sets the plan back to `unlimited`. If you blocked outbound calls by emptying the whitelist, do not run it again.
+
+A permission is part of the login token. After the permission changes, sign in again (admin console and API tokens) before you use the provider and route calls below; a token from before the change is answered with `403`.
+
+**Security notes**
+
+- **Calls to every country are allowed.** The whitelist holds all countries so that the first call works without another step. Anyone who holds the admin login (or an API token of it) can place calls to expensive destinations through your carrier account (toll fraud). Narrow the list to the countries you call, as soon as you can:
+
+  ```bash
+  curl -sk -X PUT "$API/v1.0/outbound_config" -H "Authorization: Bearer $TOKEN" \
+    -H "Content-Type: application/json" -d '{"destination_whitelist": ["us", "ca", "kr"]}'
+  ```
+
+  Use lower-case ISO 3166 alpha-2 codes. An empty list `[]` blocks every PSTN call; block calls that way and do not delete the outbound config, because a deleted one cannot be created again (`prepare-customer` stops with `HTTP 409`). Also set limits and alerts at your carrier.
+- **The admin account can see other customers.** Permission 33 includes ProjectSuperAdmin, which skips the customer check. If you create more customers on the same install, the first admin has access to their resources too: there is no tenant isolation between customers on one install.
+- Calls placed through a provider are real calls that your carrier bills.
+- The installer's start-screen development seed (`VOIPBIN_SANDBOX_DEV_SEED`) is for development only and does not run `prepare-customer`.
+
+### Network, ports and DNS
+
+PSTN carriers connect to the Kamailio address (`KAMAILIO_EXTERNAL_IP` in `.env`, shown by `sudo ./voipbin dns`); the media goes through the RTPEngine address (`RTPENGINE_EXTERNAL_IP`). Open these on the firewall in front of the host and forward them to those addresses:
+
+| Port | Protocol | Address | Used for |
+|---|---|---|---|
+| 5060 | UDP and TCP | Kamailio | SIP signaling with the carrier (the provider side of the install sends over UDP) |
+| 20000-30000 | UDP | RTPEngine | RTP media (the range is `RTPENGINE_PORT_MIN` and `RTPENGINE_PORT_MAX`) |
+
+Kamailio also listens on 5061/tcp (TLS), 80 and 443 of the same address; the PSTN procedure in this section does not use them. This install connects carriers over plain SIP on UDP.
+
+Carriers send calls for your numbers to the name `pstn.<BASE_DOMAIN>` (`pstn.voipbin.test` in the default internal mode), so that name must resolve to the Kamailio address from the carrier's side: in external mode it is the `pstn.<domain>` A record of [Step 1](#step-1-create-dns-records); in internal mode the install's own DNS answers it, which a carrier on the internet cannot reach, so use an external-mode install for real PSTN traffic.
+
+Kamailio accepts an incoming PSTN call only from addresses in `PSTN_WHITELIST_IPS` (a comma-separated list in `.env`). The default is the host's own address, so add the source addresses of your carrier, then recreate Kamailio, because a plain `restart` does not read `.env` again:
+
+```bash
+# .env
+PSTN_WHITELIST_IPS=203.0.113.10,203.0.113.11
+sudo ./voipbin start kamailio
+```
+
+Calls from any other address are refused with `403`.
+
+### Connect a trunk
+
+All calls below use the REST API with the admin login after the sign-in described above. Set these once (replace the domain in external mode):
+
+```bash
+API=https://api.voipbin.test:8443
+read -rs ADMIN_PASSWORD     # type the admin password, nothing is echoed
+TOKEN=$(printf '{"username":"admin@example.com","password":"%s"}' "$ADMIN_PASSWORD" \
+  | curl -sk -X POST "$API/auth/login" -H "Content-Type: application/json" --data-binary @- \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+```
+
+A trunk is a **provider** (where calls are sent) plus a **route** (which destinations use it). A provider without a route is not used: create both.
+
+**Generic SIP trunk**
+
+```bash
+# 1. the provider: the carrier's SIP host, with an optional port
+curl -sk -X POST "$API/v1.0/providers" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"type":"sip","hostname":"sip.carrier.example:5060","name":"my carrier","detail":"main trunk"}'
+# 2. the route: customer_id comes from GET /v1.0/customer, target "all" means every destination
+curl -sk -X POST "$API/v1.0/routes" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"customer_id":"<customer id>","name":"all","detail":"all destinations","provider_id":"<provider id>","priority":1,"target":"all"}'
+```
+
+The carrier must accept calls from the address your install sends from (the Kamailio address) without a password: this install does not send digest credentials to a carrier (see Limits).
+
+**Telnyx** (supported carrier): one call validates your API key, creates the SIP trunk at the carrier and the provider here. It registers `pstn.<BASE_DOMAIN>:5060` (from `EXTERNAL_SIP_GATEWAY_FQDN_FOR_PSTN`, set in `docker-compose.yml.dist`) as the gateway, so the DNS name above must resolve before you place calls. It creates the provider only: create the route as above afterwards.
+
+```bash
+read -rs TELNYX_KEY
+printf '{"carrier":"telnyx","name":"telnyx","credentials":{"api_key":"%s"}}' "$TELNYX_KEY" \
+  | curl -sk -X POST "$API/v1.0/providers/setup" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary @-
+```
+
+An install that was created before this release does not have the gateway setting in its live `docker-compose.yml`; see the Upgrade notes of `CHANGELOG.md`.
+
+**Check the trunk without a customer number.** `POST /v1.0/providercalls` places a call through one chosen provider and skips the source number check:
+
+```bash
+curl -sk -X POST "$API/v1.0/providercalls" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"provider_id":"<provider id>","source":{"type":"tel","target":"+<your caller id>"},"destinations":[{"type":"tel","target":"+<test number>"}],"actions":[{"type":"hangup"}]}'
+```
+
+**This dials the destination for real and your carrier bills it. Use a test number you own.** The provider diagnosis calls of the admin console that place a real call behave the same way. The call still needs a destination country in the whitelist and a positive plan (the `unlimited` plan passes). A response of `200` means the call was handed to Kamailio; `docker logs voipbin-kamailio` and the carrier's own call log show the rest.
+
+### Your phone number and the first outgoing call
+
+An outgoing call needs a source number that the customer owns. Register the number you already have at your carrier (this records it without buying anything or calling a provider; do not use `POST /v1.0/numbers`, which buys a number and is billed):
+
+```bash
+docker exec voipbin-number-mgr /app/bin/number-control number register \
+  --customer-id <customer id> --number +<your number in E.164> --call-flow-id <flow id for incoming calls, optional>
+```
+
+Then the first call. Give the registered number as the `source` (a call without a `source`, or with a number that is not registered, is refused), and call a number you own, in a country of your whitelist. The call rings the destination and hangs up when it is answered; actions such as `talk` need the optional TTS provider keys, see [Provider keys](#provider-keys):
+
+```bash
+curl -sk -X POST "$API/v1.0/calls" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"source":{"type":"tel","target":"+<your registered number>"},"destinations":[{"type":"tel","target":"+<test number>"}],"actions":[{"type":"hangup"}]}'
+```
+
+When a call is refused, the response reason tells why (identity verification, destination not in the whitelist, no route, no source number, balance).
+
+### Incoming calls
+
+1. The number is registered (above), with `--call-flow-id` pointing at the flow that answers it (create the flow with `POST /v1.0/flows`). A call to a number that is not registered is answered `404`.
+2. The carrier sends the call for your number to `pstn.<BASE_DOMAIN>` (the request URI) from an address in `PSTN_WHITELIST_IPS`.
+3. DNS: `pstn.<BASE_DOMAIN>` resolves to the Kamailio address; firewall: 5060 and the RTP range are open (see above).
+
+### Limits
+
+- SIP to the provider is sent over UDP; TCP and TLS to a carrier are not supported.
+- Only IP-based carrier authentication is supported. Carriers that require a username and password (digest authentication) cannot be used.
+- A single public IP address for all services (a host behind one NAT address) is not supported for PSTN. The Kamailio and RTPEngine addresses are separate addresses on the host, see [External Mode](#external-mode-real-domain).
+- Number purchase through a provider (`POST /v1.0/numbers`) is a billed carrier action and is not part of this procedure.
+
+Questions: support@voipbin.net
 
 ---
 

@@ -232,7 +232,7 @@ SIDECAR_COMMANDS = {
         "binary": "/app/bin/customer-control",
         "subcommands": {
             "customer": {
-                "commands": ["list", "create", "get", "delete", "update", "update-billing-account"],
+                "commands": ["list", "create", "get", "delete", "update", "update-billing-account", "set-identity-verification"],
                 "description": "Manage customers",
             },
             "accesskey": {
@@ -486,6 +486,7 @@ SIDECAR_REQUIRED_ARGS = {
     ("customer", "customer", "delete"): ["id"],
     ("customer", "customer", "update"): ["id"],
     ("customer", "customer", "update-billing-account"): ["id", "billing-account-id"],
+    ("customer", "customer", "set-identity-verification"): ["id", "status"],
     # accesskey commands
     ("customer", "accesskey", "create"): ["customer-id", "name"],
     ("customer", "accesskey", "get"): ["id"],
@@ -2210,6 +2211,8 @@ def provider_row_state(group_vars, env_set, stored, down):
 # =============================================================================
 
 INSTALL_MARKER = ".voipbin-installed"
+PREPARE_SCRIPT_ENV = "VOIPBIN_PREPARE_SCRIPT"  # test only: replaces scripts/prepare-customer.py (run with bash)
+PREPARE_SCRIPT = os.path.join("scripts", "prepare-customer.py")
 INSTALL_STEPS = 7
 INSTALL_INIT_VALUE_FLAGS = ("--mode", "--domain", "--tls", "--cert", "--key",
                             "--kamailio-ip", "--rtpengine-ip")
@@ -2474,11 +2477,29 @@ def read_install_marker(path):
         return {}
 
 
-def write_install_marker(path, admin_email):
-    with open(path, "w") as f:
-        json.dump({"admin_email": admin_email,
-                   "installed_at": datetime.now().astimezone().isoformat(timespec="seconds")}, f)
-        f.write("\n")
+def write_install_marker(path, admin_email, pstn_prepared=None):
+    """Write the install marker atomically.
+
+    An existing marker keeps its installed_at and its pstn_prepared value unless
+    pstn_prepared is given (True/False). The key is only created when a value is given.
+    """
+    previous = read_install_marker(path)
+    data = {"admin_email": admin_email,
+            "installed_at": previous.get("installed_at")
+            or datetime.now().astimezone().isoformat(timespec="seconds")}
+    if pstn_prepared is None:
+        pstn_prepared = previous.get("pstn_prepared")
+    if pstn_prepared is not None:
+        data["pstn_prepared"] = bool(pstn_prepared)
+    tmp = "%s.tmp%d" % (path, os.getpid())
+    try:
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+            f.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def classify_install_containers(containers, baseline, tts_unconfigured):
@@ -3311,6 +3332,7 @@ class VoIPBinCLI:
             "certs": self.cmd_certs,
             "network": self.cmd_network,
             "install": self.cmd_install,
+            "prepare-customer": self.cmd_prepare_customer,
             "init": self.cmd_init,
             "clean": self.cmd_clean,
             "update": self.cmd_update,
@@ -3364,7 +3386,8 @@ class VoIPBinCLI:
             "dns": ("DNS setup for SIP domains", "dns [status|list|setup|regenerate|test]\n  dns status       Check DNS configuration\n  dns list         List all DNS domains and their purposes\n  dns setup        Setup DNS forwarding to CoreDNS (requires sudo)\n  dns regenerate   Regenerate Corefile and restart CoreDNS (requires sudo)\n  dns test         Test domain resolution"),
             "certs": ("Manage SSL certificates", "certs [status|trust]\n  certs status   Check certificate configuration\n  certs trust    Install mkcert CA for browser-trusted certificates"),
             "network": ("Manage VoIP network interfaces", "network [status|setup|teardown]\n  network status                       Show current network configuration\n  network setup                        Setup VoIP network interfaces\n  network setup --external-ip X.X.X.X  Setup with fixed external IP\n  network teardown                     Remove VoIP network interfaces"),
-            "install": ("Guided install (checks, configuration, host setup, start, admin account)", "install [--yes] [--admin-email <email>] [--admin-password-file <path>]\n          [--mode internal|external --domain <d> --tls byo --cert <f> --key <f>]\n          [--web-reverse-proxy] [--resume] [--reset-admin-password]\n  install                     Interactive: asks before changing the host and for the admin email\n  install --yes --admin-email <e> --admin-password-file <path>\n                              Non-interactive; the generated admin password is written to <path> (0600,\n                              must not exist; a relative path is relative to this directory)\n  install --resume            Continue an install that stopped after the configuration step\n  --reset-admin-password      Set a new password when the admin account already exists\n  Last line: VOIPBIN_INSTALL: status=ok|error ...  Exit code 0 ok, 1 user/verification error, 2 environment error"),
+            "prepare-customer": ("Prepare the install admin's customer for PSTN calls (safe to repeat)", "prepare-customer [--admin-email <email>] [--admin-password-file <path>]\n  Ensures: identity verified, admin agent permission 33 (ProjectSuperAdmin + CustomerAdmin), billing plan\n  unlimited, and an outbound config. A missing outbound config is created with every country in the\n  destination whitelist; an EMPTY whitelist is filled the same way; a non-empty whitelist is kept.\n  It is declarative: running it again restores these settings even if you changed them on purpose\n  (admin permission lowered, whitelist emptied to block calls, billing plan). Do not run it again on an\n  install where you blocked outbound calls on purpose. A rejected identity verification is never overridden.\n  The admin password is only used to log in and is never changed: give it with --admin-password-file <path>\n  or type it at the prompt (terminal only). --admin-email defaults to the\n  admin of the guided install. 'voipbin install' runs this as its last step.\n  Last line: VOIPBIN_PREPARE: status=ok|error ...  Exit code 0 ok, 1 failure, 2 script missing"),
+            "install": ("Guided install (checks, configuration, host setup, start, admin account, PSTN preparation)", "install [--yes] [--admin-email <email>] [--admin-password-file <path>]\n          [--mode internal|external --domain <d> --tls byo --cert <f> --key <f>]\n          [--web-reverse-proxy] [--resume] [--reset-admin-password]\n  install                     Interactive: asks before changing the host and for the admin email\n  install --yes --admin-email <e> --admin-password-file <path>\n                              Non-interactive; the generated admin password is written to <path> (0600,\n                              must not exist; a relative path is relative to this directory)\n  install --resume            Continue an install that stopped after the configuration step\n  --reset-admin-password      Set a new password when the admin account already exists\n  Last line: VOIPBIN_INSTALL: status=ok|error ...  Exit code 0 ok, 1 user/verification error, 2 environment error"),
             "init": ("Generate configuration only (.env, certificates)", "init [init.sh options]\n  Runs scripts/init.sh with the given options (for example --yes, --mode external ...)\n  'install' runs this for you."),
             "clean": ("Remove containers, data or generated files", "clean [options] [--force]\n  clean --containers  Remove app containers (keeps db/redis/mq/dns)\n  clean --volumes     Remove docker volumes (database, recordings, redis, rabbitmq)\n  clean --images      Remove docker images\n  clean --network     Teardown VoIP network interfaces\n  clean --dns         Remove DNS configuration\n  clean --purge       Remove generated files (.env, certs, configs, docker-compose.yml, versions.lock)\n  clean --all         All of the above (full reset)\n  --volumes/--images/--purge/--all list what will be removed and ask for 'yes';\n  --force skips the question (required when not run from a terminal)"),
             "update": ("Update the install", "update [subcommand] [--check] [--skip-backup]\n  update               Pull latest Docker images + restart services\n                       (pinned repo: pulls pinned digests only; real upgrades = 'update all')\n  update --check       Dry-run: show available image updates\n  update scripts       Update scripts/configs from GitHub (with backup)\n  update scripts --check  Dry-run: show what would change\n  update all           Full upgrade. Pinned repo: backup -> git pull -> compose pull\n                       -> migrate -> store provider keys -> up -d -> verify (safe-ordered)\n  update all --skip-backup  Skip the automatic pre-upgrade backup (pinned repo)\n  update all --check   Dry-run: describe the upgrade plan, change nothing\n  update keys          Store the provider keys of .env that are not stored yet (the services read\n                       them from the database, number-manager its Telnyx account); safe to repeat,\n                       never overwrites a stored key\n  update keys --check  Show which keys would be stored, change nothing"),
@@ -4692,7 +4715,7 @@ Type 'billing <subcommand> help' for more details.
         else:
             # Backward compatibility: treat as direct customer action
             action = subcmd
-            valid_actions = ["list", "create", "get", "delete", "update", "update-billing-account"]
+            valid_actions = ["list", "create", "get", "delete", "update", "update-billing-account", "set-identity-verification"]
             if action not in valid_actions:
                 print(f"{red('✗')} Unknown subcommand: {action}")
                 print("  Available: customer, accesskey")
@@ -4737,6 +4760,7 @@ Type 'customer <subcommand> help' for more details.
   delete                  Delete a customer
   update                  Update customer basic info
   update-billing-account  Update customer billing account ID
+  set-identity-verification  Set identity verification (none, pending, verified, rejected)
 
 {blue('Usage:')} customer customer <command> [options]
 
@@ -4782,6 +4806,7 @@ Type 'customer <subcommand> help' for more details.
             ("customer", "delete"): ("Delete a customer", [("id", "Customer ID")], []),
             ("customer", "update"): ("Update customer basic info", [("id", "Customer ID")], [("name", "Customer name"), ("detail", "Description"), ("address", "Physical address"), ("phone_number", "Phone number")]),
             ("customer", "update-billing-account"): ("Update customer billing account ID", [("id", "Customer ID"), ("billing-account-id", "Billing account ID")], []),
+            ("customer", "set-identity-verification"): ("Set customer identity verification status", [("id", "Customer ID"), ("status", "none, pending, verified or rejected")], []),
             ("accesskey", "list"): ("List access keys", [], [("customer-id", "Filter by customer ID"), ("size", "Number of results (default: 10)"), ("token", "Pagination token")]),
             ("accesskey", "create"): ("Create a new access key", [("customer-id", "Customer ID"), ("name", "Access key name")], [("detail", "Description"), ("expire", "Expiration duration (e.g., 720h for 30 days)")]),
             ("accesskey", "get"): ("Get access key details", [("id", "Access key ID")], []),
@@ -6318,7 +6343,8 @@ Type 'registrar <subcommand> help' for more details.
     # Orchestrates the existing scripts (doctor.sh, init.sh, setup-host.sh,
     # start.sh, create-admin.sh, plus the Komodo setup) in seven steps and ends every path with one
     # machine-parseable line:
-    #   VOIPBIN_INSTALL: status=ok state=installed|already-installed ...
+    #   VOIPBIN_INSTALL: status=ok state=installed|already-installed ... (installed adds pstn=ok;
+    #                    already-installed adds pstn=pending when the PSTN preparation never finished)
     #   VOIPBIN_INSTALL: status=error step=<n> reason="..." next="..."
     # Exit codes: 0 ok; 1 user/validation error or failed verification;
     # 2 environment error; init/start/setup-host failures propagate their own
@@ -6362,13 +6388,15 @@ Type 'registrar <subcommand> help' for more details.
                                "sudo ./voipbin install --resume")
         return opts
 
-    def _install_result_line(self, rc, state=None, step=None, reason="", next_cmd="", admin="", url=""):
+    def _install_result_line(self, rc, state=None, step=None, reason="", next_cmd="", admin="", url="", pstn=""):
         if rc == 0:
             line = f"VOIPBIN_INSTALL: status=ok state={state}"
             if admin:
                 line += f" admin={admin}"
             if url:
                 line += f" url={url}"
+            if pstn:
+                line += f" pstn={pstn}"
         else:
             reason = reason.replace('"', "'")
             line = f'VOIPBIN_INSTALL: status=error step={step} reason="{reason}"'
@@ -6621,6 +6649,91 @@ Type 'registrar <subcommand> help' for more details.
         lines = [l for l in proc.stdout.splitlines() if l.strip()]
         return proc.returncode, (lines[-1] if lines else "")
 
+    def _prepare_argv(self, project_dir):
+        """argv (without arguments) that runs prepare-customer, or None when it is missing."""
+        override = os.environ.get(PREPARE_SCRIPT_ENV)
+        if override:
+            return ["bash", override] if os.path.exists(override) else None
+        script = os.path.join(project_dir, PREPARE_SCRIPT)
+        return [sys.executable, script] if os.path.exists(script) else None
+
+    def _install_prepare(self, project_dir, email, password):
+        """Run prepare-customer. Returns (ok, rc, reason, last_line); the password goes
+        in the environment only. Progress lines of the script reach the terminal on stderr."""
+        argv = self._prepare_argv(project_dir)
+        if argv is None:
+            return False, 2, "scripts/prepare-customer.py not found", ""
+        proc = subprocess.run(argv + ["--email", email], cwd=project_dir, stdout=subprocess.PIPE, text=True,
+                              env=self._install_child_env({"VOIPBIN_ADMIN_PASSWORD": password}))
+        lines = [l for l in proc.stdout.splitlines() if l.strip()]
+        last = lines[-1] if lines else ""
+        if proc.returncode == 0 and last.startswith("VOIPBIN_PREPARE: status=ok"):
+            return True, 0, "", last
+        m = re.search(r'reason="([^"]*)"', last)
+        return False, 1, (m.group(1) if m else f"exit {proc.returncode}"), last
+
+    def cmd_prepare_customer(self, args):
+        """Prepare the install admin's customer for PSTN calls (scripts/prepare-customer.py)."""
+        self.last_rc = 0
+        project_dir = self._project_dir()
+        email = ""
+        pw_file = ""
+        i = 0
+        while i < len(args):
+            a = args[i]
+            if a in ("--admin-email", "--admin-password-file") and i + 1 < len(args) and not args[i + 1].startswith("--"):
+                if a == "--admin-email":
+                    email = args[i + 1]
+                else:
+                    pw_file = args[i + 1]
+                i += 2
+                continue
+            print(red(f"prepare-customer: unknown or incomplete argument: {a}"))
+            print("Usage: prepare-customer [--admin-email <email>] [--admin-password-file <path>]")
+            self.last_rc = 1
+            return
+        marker = os.path.join(project_dir, INSTALL_MARKER)
+        marker_email = read_install_marker(marker).get("admin_email", "")
+        email = email or marker_email
+        if not email:
+            print(red("prepare-customer: the admin email is unknown (no install marker); pass --admin-email <email>"))
+            self.last_rc = 1
+            return
+        password = ""
+        if pw_file:
+            try:
+                with open(pw_file) as f:
+                    password = f.read().rstrip("\r\n")
+            except OSError as e:
+                print(red(f"prepare-customer: cannot read --admin-password-file {pw_file}: {e.strerror}"))
+                self.last_rc = 1
+                return
+        else:
+            password = os.environ.get("VOIPBIN_ADMIN_PASSWORD", "")
+        if not password and sys.stdin.isatty():
+            try:
+                password = getpass.getpass(f"  Password of {email}: ")
+            except (EOFError, KeyboardInterrupt):
+                password = ""
+        if not password:
+            print(red("prepare-customer: no admin password; use --admin-password-file <path>, "
+                      "VOIPBIN_ADMIN_PASSWORD, or run it on a terminal"))
+            self.last_rc = 1
+            return
+        ok, rc, reason, last = self._install_prepare(project_dir, email, password)
+        if ok:
+            print(f"  {yellow('Sessions that signed in earlier must sign in again to get the new permission.')}")
+        if last:
+            print(last)
+        if not ok:
+            if not last:
+                print(f'VOIPBIN_PREPARE: status=error reason="{reason}"')
+            self.last_rc = rc
+            return
+        if marker_email and marker_email.casefold() == email.casefold() and os.path.exists(marker):
+            write_install_marker(marker, marker_email, pstn_prepared=True)
+            fix_install_ownership(project_dir)
+
     def _komodo_setup_script(self, project_dir):
         return os.environ.get(KOMODO_SETUP_ENV) or os.path.join(project_dir, KOMODO_SETUP_SCRIPT)
 
@@ -6666,6 +6779,8 @@ Type 'registrar <subcommand> help' for more details.
         pw_fd = None
         pw_path = ""
         pw_done = False
+        password = ""
+        password_unshown = False  # the only copy of the password is the one printed on screen
         touched = False
         step = 0
         resume_cmd = "sudo ./voipbin install --resume"
@@ -6680,15 +6795,23 @@ Type 'registrar <subcommand> help' for more details.
             if os.path.exists(env_path):
                 if opts["resume"]:
                     if os.path.exists(marker):
+                        pending = read_install_marker(marker).get("pstn_prepared") is False
                         raise InstallAbort(1, 0, "this install already completed; nothing to resume",
-                                           "sudo ./voipbin status (or sudo ./voipbin doctor)")
+                                           "sudo ./voipbin prepare-customer (the PSTN preparation did not finish)" if pending
+                                           else "sudo ./voipbin status (or sudo ./voipbin doctor)")
                 else:
                     print("  An existing configuration (.env) was found; nothing was changed.")
                     print("  Check it with: sudo ./voipbin status  /  sudo ./voipbin doctor")
                     if os.path.exists(marker):
+                        info = read_install_marker(marker)
+                        pending = info.get("pstn_prepared") is False
+                        if pending:
+                            print("  The PSTN preparation of the first customer did not finish.")
+                            print("  Finish it with: sudo ./voipbin prepare-customer")
                         self._install_result_line(0, state="already-installed",
-                                                  admin=read_install_marker(marker).get("admin_email", ""),
-                                                  url=self._install_admin_console_url())
+                                                  admin=info.get("admin_email", ""),
+                                                  url=self._install_admin_console_url(),
+                                                  pstn="pending" if pending else "")
                         return
                     print("  If a previous 'install' did not finish, continue it with:")
                     print("    sudo ./voipbin install --resume")
@@ -6897,7 +7020,21 @@ Type 'registrar <subcommand> help' for more details.
             if pw_fd is not None:
                 os.close(pw_fd)
                 pw_fd = None
-            write_install_marker(marker, email)
+            if not pw_path:
+                password_unshown = True
+            # The install itself is done here. The marker records that the PSTN
+            # preparation is still open until prepare-customer succeeds.
+            write_install_marker(marker, email, pstn_prepared=False)
+
+            print("  Preparing the first customer for PSTN calls (verified, permission 33, unlimited plan, outbound whitelist)...")
+            ok, prc, preason, _ = self._install_prepare(project_dir, email, password)
+            if not ok:
+                nxt = f"sudo ./voipbin prepare-customer --admin-email {email}"
+                if pw_path:
+                    nxt += f" --admin-password-file {pw_path}"
+                raise InstallAbort(2 if prc == 2 else 1, 7, "install finished, PSTN preparation failed: " + preason, nxt,
+                                   why="the install is complete and the admin account works; see the [prepare] lines above")
+            write_install_marker(marker, email, pstn_prepared=True)
 
             url = self._install_admin_console_url()
             print()
@@ -6912,16 +7049,22 @@ Type 'registrar <subcommand> help' for more details.
             print(f"                  undo host changes: sudo ./voipbin clean --dns / --network")
             if optional:
                 print(f"  TTS             add provider credentials to .env, then 'sudo ./voipbin update keys'")
+            print(f"  PSTN            ready: customer verified, admin permission 33, unlimited plan, outbound whitelist all countries")
+            print(f"                  see README 'Connecting a PSTN Carrier'; narrow the whitelist countries and note the 33 permission scope there")
             if not pw_path:
                 print()
                 if not interactive:
                     print(yellow("  WARNING: the password below is printed once; it ends up in any log that captures this output."))
                 print(f"  Admin password  {password}")
+                password_unshown = False
             print()
-            self._install_result_line(0, state="installed", admin=email, url=url)
+            self._install_result_line(0, state="installed", admin=email, url=url, pstn="ok")
         except InstallAbort as e:
             self.last_rc = e.rc
             print()
+            if password_unshown:
+                print(f"  Admin password  {password}")
+                password_unshown = False
             if e.quiet:
                 print("  Nothing was changed. Type 'install' (or run 'sudo ./voipbin install') to start it later.")
             else:
@@ -6934,11 +7077,15 @@ Type 'registrar <subcommand> help' for more details.
         except KeyboardInterrupt:
             self.last_rc = RC_INTERRUPTED
             print()
+            if password_unshown:
+                print(f"  Admin password  {password}")
             self._install_result_line(RC_INTERRUPTED, step=step, reason="interrupted",
                                       next_cmd=resume_cmd if os.path.exists(env_path) else "sudo ./voipbin install")
         except Exception as e:
             self.last_rc = RC_UNEXPECTED
             traceback.print_exc(file=sys.stderr)
+            if password_unshown:
+                print(f"  Admin password  {password}")
             self._install_result_line(RC_UNEXPECTED, step=step, reason=f"unexpected error: {type(e).__name__}: {e}",
                                       next_cmd="sudo ./voipbin doctor")
         finally:
@@ -10280,6 +10427,8 @@ def render_help():
   install           Guided install: host checks, configuration, host setup,
                     services, verification and the first admin account
   init              Generate configuration only (.env, certificates)
+  prepare-customer  Prepare the install admin's customer for PSTN calls (verified,
+                    permission 33, unlimited plan, outbound whitelist); safe to repeat
 
 {blue('Operate:')}
   status, ps        Show service status and optional provider keys
@@ -10412,7 +10561,7 @@ def _main():
                 rc = cli.last_doctor_rc
             elif cmd == "update":
                 rc = cli.last_update_rc
-            elif cmd in ("init", "start", "clean", "install", "stop", "restart", "komodo", "restore"):
+            elif cmd in ("init", "start", "clean", "install", "stop", "restart", "komodo", "restore", "prepare-customer"):
                 rc = cli.last_rc
             elif cmd == "env":
                 rc = cli.last_env_rc

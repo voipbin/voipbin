@@ -57,6 +57,22 @@ tests/
 └── setup-voip-network.bats       # Tests for scripts/setup-voip-network.sh
 ```
 
+## First customer preparation (prepare-customer)
+
+`scripts/prepare-customer.py` is tested with plain Python asserts against a fake
+`docker` executable and a local http.server that share one state file (nothing
+real is contacted, all secrets are generated per run). `prepare-customer.bats`
+runs that test file as part of the bats suite (unlike `test_cli_mode.py`, which
+you run by hand) and checks the compose wiring of `EXTERNAL_SIP_GATEWAY_FQDN_FOR_PSTN`:
+
+```
+prepare-customer.bats              # runs test_prepare_customer.py, --help and no-docker checks, compose wiring
+test_prepare_customer.py           # python3 tests/test_prepare_customer.py (plain asserts)
+```
+
+The guided install's call to it and the `prepare-customer` command of the CLI
+are covered in `test_cli_mode.py` and `../scripts/tests/test_cli_komodo.py`.
+
 ## Komodo tests
 
 The Komodo control plane has its own tests; none of them needs a real Komodo, docker or network (they use fake servers and fake `docker`/`systemctl`):

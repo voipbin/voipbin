@@ -1255,6 +1255,7 @@ separate from the manual SIP call testing below — see
 ```bash
 bats tests/*.bats
 python3 tests/test_cli_mode.py   # plain asserts, run directly — not via pytest
+python3 tests/test_prepare_customer.py   # scripts/prepare-customer.py (also run by tests/prepare-customer.bats)
 ```
 
 ## Testing Extension-to-Extension Calls
