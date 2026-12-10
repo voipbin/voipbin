@@ -298,8 +298,7 @@ that is already there, for example `internal-dns`: `COMPOSE_PROFILES=internal-dn
 set the endpoint, and run `sudo ./voipbin start`. `init.sh --force-reinit`
 rewrites `.env`, so add the profile and the endpoint again afterwards. The
 endpoint is read when the service starts. When the sidecar is down, the service
-falls back to its other providers. Turning a sidecar on in a Komodo install
-(`COMPOSE_PROFILES` is not synced to Komodo) is not verified.
+falls back to its other providers.
 
 The upstream Moonshine package prints a non-commercial notice when it downloads a
 non-English model, while the upstream license text says the streaming models are
