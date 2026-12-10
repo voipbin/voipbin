@@ -1265,7 +1265,7 @@ write_service_owned_schema() {
     done
 }
 
-@test "database check passes when all 26 services are applied" {
+@test "database check passes when all 28 services are applied" {
     setup_healthy_internal
     stub_docker_doctor healthy
     write_service_owned_schema "" ""
@@ -1274,7 +1274,7 @@ write_service_owned_schema() {
 
     [[ "$status" -eq 0 ]]
     [[ "$output" == *'DOCTOR database: pass'* ]]
-    [[ "$output" == *'service migrations applied for all 26 services'* ]]
+    [[ "$output" == *'service migrations applied for all 28 services'* ]]
 }
 
 @test "database check lists the services whose migrations are missing" {

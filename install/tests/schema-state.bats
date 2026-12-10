@@ -36,14 +36,14 @@ status_text() {
     done
 }
 
-@test "SERVICE_SCHEMA_TABLES has 26 unique entries shaped <name>_schema_migrations:<name>-manager" {
-    [[ "${#SERVICE_SCHEMA_TABLES[@]}" -eq 26 ]]
+@test "SERVICE_SCHEMA_TABLES has 28 unique entries shaped <name>_schema_migrations:<name>-manager" {
+    [[ "${#SERVICE_SCHEMA_TABLES[@]}" -eq 28 ]]
     local e
     for e in "${SERVICE_SCHEMA_TABLES[@]}"; do
         [[ "$e" =~ ^([a-z]+)_schema_migrations:([a-z]+)-manager$ ]]
         [[ "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" ]]
     done
-    [[ "$(printf '%s\n' "${SERVICE_SCHEMA_TABLES[@]}" | sort -u | wc -l)" -eq 26 ]]
+    [[ "$(printf '%s\n' "${SERVICE_SCHEMA_TABLES[@]}" | sort -u | wc -l)" -eq 28 ]]
 }
 
 @test "common.sh records why timeline-manager is deliberately absent from SERVICE_SCHEMA_TABLES" {
@@ -60,7 +60,7 @@ status_text() {
 
     [[ "$output" == "'agent_schema_migrations','ai_schema_migrations'"* ]]
     [[ "$output" == *"'webchat_schema_migrations'" ]]
-    [[ "$(grep -o "'" <<< "$output" | wc -l)" -eq 52 ]]
+    [[ "$(grep -o "'" <<< "$output" | wc -l)" -eq 56 ]]
 }
 
 @test "schema_table_status lists only tables that have a dirty column" {
@@ -273,7 +273,7 @@ make_fake_monorepo() {
     run "$SCRIPTS_DIR/check-schema-table-list.sh" "$FAKE_MONO"
 
     [[ "$status" -eq 0 ]]
-    [[ "$output" == *"matches the monorepo (26 services)"* ]]
+    [[ "$output" == *"matches the monorepo (28 services)"* ]]
 }
 
 @test "check-schema-table-list.sh fails on a renamed version table" {

@@ -67,7 +67,6 @@ ALLOW_EXEC = {
     # direct call; the Komodo branch of the same function uses the bridge
     ("voipbin-cli.py", "cmd_start"),
     ("voipbin-cli.py", "_upgrade_pinned"),
-    ("voipbin-cli.py", "_provider_run"),
 }
 # docker compose exec runs a command in a service: not a read, so only here
 ALLOW_COMPOSE_EXEC = {
@@ -92,7 +91,6 @@ ALLOW_MESSAGE = {
     # the provider key hint carries the environment file prefix in a variable;
     # the progress label names the pull that the helper routes by mode;
     # the rollback hint prints the voipbin command when Komodo is in use
-    ("voipbin-cli.py", "_provider_report"),
     ("voipbin-cli.py", "_update_images"),
     ("voipbin-cli.py", "cmd_rollback"),
     ("komodo-setup.sh", "*"),

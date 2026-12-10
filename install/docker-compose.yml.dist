@@ -270,7 +270,7 @@ services:
   # RTPEngine - Media proxy for RTP/SRTP handling
   # Uses host network for optimal media performance
   rtpengine:
-    image: voipbin/voip-rtpengine@sha256:8b0635b08c4d62651a648a22a1d85b9a44b029599478cb88814eb8ed1005430d
+    image: voipbin/voip-rtpengine@sha256:df046a0b8a66d9c247d6ea55c03ab88969421acc29e9f3a4976c361cf09cb09e
     logging: *default-logging
     restart: unless-stopped
     network_mode: host
@@ -313,7 +313,7 @@ services:
   # Kamailio SIP proxy - uses host network for SIP/RTP
   # Config is generated at startup via environment variables
   kamailio:
-    image: voipbin/voip-kamailio@sha256:9a4c73d3484a16688a9eb2cd523c4c25978b85ca5e9842238c2042eb6f1a50ad
+    image: voipbin/voip-kamailio@sha256:c7b1936cb0dbc6955465bff8ab817b2fa07b5cce4c7c72703406a44434333305
     container_name: voipbin-kamailio
     restart: unless-stopped
     network_mode: host
@@ -382,7 +382,7 @@ services:
   # probes, so a probe leaves from the socket real calls use. The token must
   # equal kamailio's PROVIDER_PROBE_TOKEN (both read KAMAILIO_PROBE_TOKEN).
   kamailio-proxy:
-    image: voipbin/voip-kamailio-proxy@sha256:b4a0adad350d42aa3fd5a8eca95492a0bfbc056f76f84ea149fa44d378573f59
+    image: voipbin/voip-kamailio-proxy@sha256:6ed8b727b58e90d5df1968e16c3a1fbdcb22d4a7472463ec0955267872bd46f2
     container_name: voipbin-kamailio-proxy
     restart: always
     logging: *default-logging
@@ -402,7 +402,7 @@ services:
 
   # Asterisk Call Server - handles call routing and media
   asterisk-call:
-    image: voipbin/voip-asterisk-call@sha256:ac6d57398fdbf1b9243b4def8ea22952ed55445f91365aee0d9cf985b94b6232
+    image: voipbin/voip-asterisk-call@sha256:cfd5054ed6f4ef174ef9b54caf15956a2e3b196eb3cc26d01d1494c6ed4707d0
     logging: *default-logging
     container_name: voipbin-ast-call
     restart: unless-stopped
@@ -455,7 +455,7 @@ services:
   # cmd_restart, which enforces this pairing automatically). Never restart
   # asterisk-call in isolation.
   asterisk-call-proxy:
-    image: voipbin/voip-asterisk-proxy@sha256:7a88835053ef2f268fc3e7e20c922de9e57944877851bdc0ca6819d0617c37ac
+    image: voipbin/voip-asterisk-proxy@sha256:45651ef8ca818186be69ab28a7762f28f42a7b14febb73f3f0dc7e3062411677
     logging: *default-logging
     restart: unless-stopped
     network_mode: "service:asterisk-call"
@@ -491,7 +491,7 @@ services:
 
   # Asterisk Conference Server - handles conference/confbridge calls
   asterisk-conference:
-    image: voipbin/voip-asterisk-conference@sha256:250881ae43e93238a4c66774bf7cbc7daea364c7d7ab5899c31a128fa344cc0e
+    image: voipbin/voip-asterisk-conference@sha256:8b2618e6f8440c3986a279e62f5ee8f327e4643f2f38604be30847384e01453f
     logging: *default-logging
     restart: unless-stopped
     hostname: voipbin-ast-conf
@@ -529,7 +529,7 @@ services:
   # network_mode: "service:". See the identical note on asterisk-call-proxy
   # above — always restart together with asterisk-conference, never alone.
   asterisk-conference-proxy:
-    image: voipbin/voip-asterisk-proxy@sha256:7a88835053ef2f268fc3e7e20c922de9e57944877851bdc0ca6819d0617c37ac
+    image: voipbin/voip-asterisk-proxy@sha256:45651ef8ca818186be69ab28a7762f28f42a7b14febb73f3f0dc7e3062411677
     logging: *default-logging
     restart: unless-stopped
     network_mode: "service:asterisk-conference"
@@ -565,7 +565,7 @@ services:
 
   # Asterisk Registrar Server - handles SIP registration for extensions
   asterisk-registrar:
-    image: voipbin/voip-asterisk-registrar@sha256:8ca9db325b34bc03b5365f9a2492f7163ca2383802856b4af1f0fc5b7f7b6d71
+    image: voipbin/voip-asterisk-registrar@sha256:b29d87ab02fb35af54bcb8ff8ca8cc13a4aa8e7fcaf61ccb5fea00ab655db6dd
     logging: *default-logging
     container_name: voipbin-ast-registrar
     restart: unless-stopped
@@ -600,7 +600,7 @@ services:
   # network_mode: "service:". See the identical note on asterisk-call-proxy
   # above — always restart together with asterisk-registrar, never alone.
   asterisk-registrar-proxy:
-    image: voipbin/voip-asterisk-proxy@sha256:7a88835053ef2f268fc3e7e20c922de9e57944877851bdc0ca6819d0617c37ac
+    image: voipbin/voip-asterisk-proxy@sha256:45651ef8ca818186be69ab28a7762f28f42a7b14febb73f3f0dc7e3062411677
     logging: *default-logging
     restart: unless-stopped
     network_mode: "service:asterisk-registrar"
@@ -636,7 +636,7 @@ services:
   # ===========================================================================
 
   agent-manager:
-    image: voipbin/bin-agent-manager@sha256:df6b6d5817c8abe7d977ca5875140a3d37a3b93885802e0a9d626f734d02da2c
+    image: voipbin/bin-agent-manager@sha256:cb8512cc57f535cd7264940970e3b8fb8f138fbcad38c37042aed1b220252e99
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -664,7 +664,7 @@ services:
     command: ./agent-manager
 
   ai-manager:
-    image: voipbin/bin-ai-manager@sha256:599b31f5fe444ec5100e8fd9acbe449796ad5754e94020b428b0858750e4461c
+    image: voipbin/bin-ai-manager@sha256:f9a37a041b529bfc5ec2f51b0f9add850402fcee52386ce369f31543f06626d8
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -688,27 +688,34 @@ services:
       - REDIS_DATABASE=1
       - PROMETHEUS_ENDPOINT=/metrics
       - PROMETHEUS_LISTEN_ADDRESS=:2112
-      # No longer read by the service (provider keys are stored settings in the
-      # database). Kept as the value `voipbin update keys` copies from, and for a
-      # rollback to an older image.
-      - ENGINE_KEY_CHATGPT=${OPENAI_API_KEY:-}
-      # Summaries, analysis and the assistant builder use Gemini by default.
+      # Platform LLM keys, read from the environment. An empty value leaves the
+      # provider unavailable. Summaries, analysis and the assistant builder use
+      # Gemini by default.
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
-      # Encryption keys for secrets stored in the database (MCP server secrets,
-      # the keys customers store for their own LLM endpoints, and stored config
-      # secrets). init.sh generates them at install time and writes them to
-      # .env only. Empty still starts ai-manager (it warns), but storing such a
-      # secret then fails. Back up .env: a lost key cannot be recovered.
+      # Encryption keys for secrets stored in the database (MCP server secrets
+      # and the keys customers store for their own LLM endpoints). init.sh
+      # generates them at install time and writes them to .env only. Empty
+      # still starts ai-manager (it warns), but storing such a secret then
+      # fails. Back up .env: a lost key cannot be recovered.
       - MCP_SECRET_ENCRYPTION_KEYS=${MCP_SECRET_ENCRYPTION_KEYS:-}
       - ENGINE_BASE_KEY_ENCRYPTION_KEYS=${ENGINE_BASE_KEY_ENCRYPTION_KEYS:-}
-      - AI_CONFIG_ENCRYPTION_KEYS=${AI_CONFIG_ENCRYPTION_KEYS:-}
+      # MCP OAuth apps registered at each vendor; empty disables the vendor.
+      - GITHUB_MCP_OAUTH_CLIENT_ID=${GITHUB_MCP_OAUTH_CLIENT_ID:-}
+      - GITHUB_MCP_OAUTH_CLIENT_SECRET=${GITHUB_MCP_OAUTH_CLIENT_SECRET:-}
+      - LINEAR_MCP_OAUTH_CLIENT_ID=${LINEAR_MCP_OAUTH_CLIENT_ID:-}
+      - LINEAR_MCP_OAUTH_CLIENT_SECRET=${LINEAR_MCP_OAUTH_CLIENT_SECRET:-}
+      - ASANA_MCP_OAUTH_CLIENT_ID=${ASANA_MCP_OAUTH_CLIENT_ID:-}
+      - ASANA_MCP_OAUTH_CLIENT_SECRET=${ASANA_MCP_OAUTH_CLIENT_SECRET:-}
+      - HUBSPOT_MCP_OAUTH_CLIENT_ID=${HUBSPOT_MCP_OAUTH_CLIENT_ID:-}
+      - HUBSPOT_MCP_OAUTH_CLIENT_SECRET=${HUBSPOT_MCP_OAUTH_CLIENT_SECRET:-}
       # Self-hosted OpenAI-compatible models; [] disables them. Must match
       # pipecat-manager's value. See .env.template for the format.
       - LOCAL_LLM_MODELS=${LOCAL_LLM_MODELS:-[]}
     command: ./ai-manager
 
   api-manager:
-    image: voipbin/bin-api-manager@sha256:c801be70d5d954dc6c694eee607ea1846979da1764e58874daf59afb731e9476
+    image: voipbin/bin-api-manager@sha256:b72b4e5dbf63d76d23f5e2727b8f5f3aec3c386934077df18cbcef19a2f93ada
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -749,7 +756,7 @@ services:
     command: ./api-manager
 
   billing-manager:
-    image: voipbin/bin-billing-manager@sha256:bfcfbf4d1f49d5526b606e2f3eaf136419e14f1d879d57c0a0359c7e87902117
+    image: voipbin/bin-billing-manager@sha256:25a1b00db4e45e680ac013ed24e3baf27d032addde431c68753f756946a2b26b
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -777,7 +784,7 @@ services:
     command: ./billing-manager
 
   call-manager:
-    image: voipbin/bin-call-manager@sha256:b0942a2be938fb6f8e49ab640cb78fc1e1e9f13c3e0b83e1435e70efe282606d
+    image: voipbin/bin-call-manager@sha256:40cbaad19c471a0498881ed8a4242e893f9b968062b14a4766da1c6b325cee2d
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -813,7 +820,7 @@ services:
     command: ./call-manager
 
   campaign-manager:
-    image: voipbin/bin-campaign-manager@sha256:a803d0b0677a676a15635e048929b44c50dd232e8f4370d226fb7d13652ea99d
+    image: voipbin/bin-campaign-manager@sha256:43d44570d4c334af9ba03aacc0ad9dcb46ddb35ddfa288afe4d7a26f7948e13c
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -841,7 +848,7 @@ services:
     command: ./campaign-manager
 
   contact-manager:
-    image: voipbin/bin-contact-manager@sha256:a86e4ab7006ebdcbf049ed02df5878274bf3165fe3ae3f13dbd70952105ee04d
+    image: voipbin/bin-contact-manager@sha256:6bef11e88f6c7fb52cb799a06745b06387ad54af6b89d468028f875d0493337a
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -868,7 +875,7 @@ services:
     command: ./contact-manager
 
   conference-manager:
-    image: voipbin/bin-conference-manager@sha256:681509459f33ee0c03bd6f8f73d02c6cb1a0f817763a9003a2f1d3790b2a0479
+    image: voipbin/bin-conference-manager@sha256:ae53070ba35c9494d5d84951bb5a0dbf469c59bddc9d24e20b33153a89da576b
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -896,7 +903,7 @@ services:
     command: ./conference-manager
 
   conversation-manager:
-    image: voipbin/bin-conversation-manager@sha256:31e370740a99b08428885f39e132255160de1c1da10cc81b672ba8395cb90b49
+    image: voipbin/bin-conversation-manager@sha256:d32fe2c4a2ece73dc58ad647312f63b4b9d4cdc4363151dc21b0ac1a0710e79a
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -924,7 +931,7 @@ services:
     command: ./conversation-manager
 
   customer-manager:
-    image: voipbin/bin-customer-manager@sha256:9aa44b5fd63805e910d9e7ebbc0e973f144616f1b741e1a88c72ca3a0e3a55e2
+    image: voipbin/bin-customer-manager@sha256:2cb1abf12ede09f3d70a05f71f9f8b473c0433dbad3d8908312bf7c29cadfe6f
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -958,7 +965,7 @@ services:
   # container_name is pinned because the image ships a direct-control CLI that
   # ops scripts docker-exec into, same precedent as voipbin-customer-mgr.
   direct-manager:
-    image: voipbin/bin-direct-manager@sha256:6033b8562e8933c26e02e887eb2c3bfa6f34fbc8a874c07ed35728b61deaa16c
+    image: voipbin/bin-direct-manager@sha256:3b202785b94e75e50d179728ccefa6dbaf8f77c9092b6d36d2dadae4c172ee11
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -986,7 +993,7 @@ services:
     command: ./direct-manager
 
   email-manager:
-    image: voipbin/bin-email-manager@sha256:fdf80e14094915220f5d75e75c28e82203f8bb3652bf46d2f296b704bfcf62f2
+    image: voipbin/bin-email-manager@sha256:ba592c5d26c93bcf43f974c0a83dd585d874d270a68c4f3089b10fb85e675c8d
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1010,19 +1017,16 @@ services:
       - REDIS_DATABASE=1
       - PROMETHEUS_ENDPOINT=/metrics
       - PROMETHEUS_LISTEN_ADDRESS=:2112
-      # No longer read by the service (provider keys are stored settings in the
-      # database). Kept as the value `voipbin update keys` copies from, and for a
-      # rollback to an older image.
+      # Provider keys, read from the environment. An empty value leaves the
+      # provider unavailable. The signing key verifies the Mailgun webhooks;
+      # without it every Mailgun webhook is rejected.
       - SENDGRID_API_KEY=${SENDGRID_API_KEY:-}
       - MAILGUN_API_KEY=${MAILGUN_API_KEY:-}
-      # Encryption keys for stored config secrets. init.sh generates the key
-      # at install time and writes it to .env only. Empty still starts
-      # email-manager, but storing such a secret then fails. Back up .env.
-      - EMAIL_CONFIG_ENCRYPTION_KEYS=${EMAIL_CONFIG_ENCRYPTION_KEYS:-}
+      - MAILGUN_WEBHOOK_SIGNING_KEY=${MAILGUN_WEBHOOK_SIGNING_KEY:-}
     command: ./email-manager
 
   flow-manager:
-    image: voipbin/bin-flow-manager@sha256:1740aab35d75515be4a5a713f8d6a98a0f51668f4599895bbf2c6467d0cc4bd4
+    image: voipbin/bin-flow-manager@sha256:f96850abe41ab2126d9954ea4c545a5c639e0a492c48b79e1a9f950dfbcbc926
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1050,7 +1054,7 @@ services:
     command: ./flow-manager
 
   hook-manager:
-    image: voipbin/bin-hook-manager@sha256:339f0d5c2f8a9b72adc41ec64310e0bc4cc5e2aea46a72f05fd9dda6c4858818
+    image: voipbin/bin-hook-manager@sha256:e120a320d87d1b6ff3248e5567a6552a41114f731a5af07730ddaeca9395a2b3
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1079,8 +1083,38 @@ services:
       - SSL_CERT_BASE64=${HOOK_SSL_CERT_BASE64:-}
     command: ./hook-manager
 
+  # interpret-manager: real-time call interpretation (translation). No
+  # healthcheck: the image is distroless and has no probe binary, same as the
+  # monorepo definition. GOOGLE_API_KEY is the translation key; while it is empty
+  # the service still starts and a start request answers that interpretation is
+  # not available. The speech providers come from transcribe-manager and
+  # tts-manager (Google or AWS credentials, or the local sidecars).
+  interpret-manager:
+    image: voipbin/bin-interpret-manager@sha256:212e152f85c623c0bbd961e7c8a05effb4af60857d1a223ebd3a869db548bd2e
+    logging: *default-logging
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      - DATABASE_DSN=root:${MYSQL_ROOT_PASSWORD}@tcp(${DB_HOST:-db}:${DB_PORT:-3306})/bin_manager
+      - RABBITMQ_ADDRESS=amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@${RABBITMQ_HOST:-rabbitmq}:${RABBITMQ_PORT:-5672}
+      - REDIS_ADDRESS=${REDIS_HOST:-redis}:${REDIS_PORT:-6379}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - REDIS_DATABASE=1
+      - PROMETHEUS_ENDPOINT=/metrics
+      - PROMETHEUS_LISTEN_ADDRESS=:2112
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      - INTERPRET_TRANSLATE_MODEL=gemini-3.5-flash-lite
+      - INTERPRET_MAX_SESSIONS_PER_CUSTOMER=20
+    command: ./interpret-manager
+
   message-manager:
-    image: voipbin/bin-message-manager@sha256:079d0897cea9333915eea1a87fb9a7d150f3cbec4fa93ccad8acd2c4fb46aa9d
+    image: voipbin/bin-message-manager@sha256:823cbd174fb67546c0ffbbc3ffa9ae10e569dd2b91de4a666a3be83a7e80cbe3
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1097,12 +1131,6 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
-      # Encryption key for stored config secrets. init.sh generates the key
-      # at install time and writes it to .env only. Empty still starts
-      # message-manager, but storing such a secret then fails. Back up .env.
-      # It protects the provider keys kept in the database; install, update all
-      # and update keys store the provider keys of .env there.
-      - MESSAGE_CONFIG_ENCRYPTION_KEYS=${MESSAGE_CONFIG_ENCRYPTION_KEYS:-}
       - DATABASE_DSN=root:${MYSQL_ROOT_PASSWORD}@tcp(${DB_HOST:-db}:${DB_PORT:-3306})/bin_manager
       - RABBITMQ_ADDRESS=amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@${RABBITMQ_HOST:-rabbitmq}:${RABBITMQ_PORT:-5672}
       - REDIS_ADDRESS=${REDIS_HOST:-redis}:${REDIS_PORT:-6379}
@@ -1110,11 +1138,14 @@ services:
       - REDIS_DATABASE=1
       - PROMETHEUS_ENDPOINT=/metrics
       - PROMETHEUS_LISTEN_ADDRESS=:2112
-      # No longer read by the service (provider keys are stored settings in the
-      # database). Kept as the value `voipbin update keys` copies from, and for a
-      # rollback to an older image.
-      - AUTHTOKEN_MESSAGEBIRD=${MESSAGEBIRD_API_KEY:-}
-      - AUTHTOKEN_TELNYX=${TELNYX_API_KEY:-}
+      # Provider keys, read from the environment. An empty value leaves the
+      # provider unavailable. TWILIO_STATUS_CALLBACK_URL is the public URL Twilio
+      # posts delivery reports to.
+      - MESSAGEBIRD_API_KEY=${MESSAGEBIRD_API_KEY:-}
+      - TELNYX_API_KEY=${TELNYX_API_KEY:-}
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID:-}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN:-}
+      - TWILIO_STATUS_CALLBACK_URL=${TWILIO_STATUS_CALLBACK_URL:-}
     command: ./message-manager
 
   number-manager:
@@ -1143,23 +1174,18 @@ services:
       - REDIS_DATABASE=1
       - PROMETHEUS_ENDPOINT=/metrics
       - PROMETHEUS_LISTEN_ADDRESS=:2112
-      # Encryption key for the provider secrets stored in the database. init.sh
-      # generates the key at install time and writes it to .env only. Without a
-      # valid key no provider can be used and a secret cannot be stored.
-      # Back up .env.
-      - NUMBER_SECRET_ENCRYPTION_KEYS=${NUMBER_SECRET_ENCRYPTION_KEYS:-}
-      # The five lines below are no longer read by the service (the provider
-      # credentials are stored settings in the database). Kept as the values
-      # `voipbin update keys` copies from, and for a rollback to an older image.
-      - TWILIO_SID=${TWILIO_SID:-}
-      - TWILIO_TOKEN=${TWILIO_API_KEY:-}
+      # Provider credentials, read from the environment. An empty value leaves
+      # the provider unavailable. Number search, release and update with Telnyx
+      # need the connection id as well as the key.
+      - TELNYX_API_KEY=${TELNYX_API_KEY:-}
       - TELNYX_CONNECTION_ID=${TELNYX_CONNECTION_ID:-}
       - TELNYX_PROFILE_ID=${TELNYX_PROFILE_ID:-}
-      - TELNYX_TOKEN=${TELNYX_API_KEY:-}
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID:-}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN:-}
     command: ./number-manager
 
   outdial-manager:
-    image: voipbin/bin-outdial-manager@sha256:135f7557882b17ec5d1a7d660a99b9545a8f5c73017e5357a457cf2e7318fd38
+    image: voipbin/bin-outdial-manager@sha256:cbfd6143868713bddcf2f0045a1930c7ce04d62d3f46b0ff175a95207b1bdbbb
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1187,7 +1213,7 @@ services:
     command: ./outdial-manager
 
   pipecat-manager:
-    image: voipbin/bin-pipecat-manager@sha256:077a86c2c6972cf390f826ac5e26688fd28a924711e21d7695672a202498bd40
+    image: voipbin/bin-pipecat-manager@sha256:33d8b83e67c4950a4e30a93f8e1912bec61e6a47004cb75875ed726e4defd903
     logging: *default-logging
     healthcheck:
       # python image (Debian trixie) ships NEITHER wget nor curl - use python3.
@@ -1212,25 +1238,6 @@ services:
       - REDIS_DATABASE=1
       - PROMETHEUS_ENDPOINT=/metrics
       - PROMETHEUS_LISTEN_ADDRESS=:2112
-      # Encryption key for the platform keys stored in the database. init.sh
-      # generates the key at install time and writes it to .env only. Without a
-      # valid key no stored platform key can be used and none can be stored.
-      # Back up .env.
-      - PIPECAT_CONFIG_ENCRYPTION_KEYS=${PIPECAT_CONFIG_ENCRYPTION_KEYS:-}
-      # The eight lines below are no longer read by the service or by the
-      # runner (the platform keys are stored settings in the database, read when
-      # a session starts). Kept as the values `voipbin update keys` copies from
-      # when a key is not stored yet. LOCAL_LLM_ENDPOINTS holds URLs and keys of
-      # self-hosted OpenAI-compatible servers ({name: {base_url, api_key}}); empty
-      # disables them.
-      - CARTESIA_API_KEY=${CARTESIA_API_KEY:-}
-      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - DEEPGRAM_API_KEY=${DEEPGRAM_API_KEY:-}
-      - XAI_API_KEY=${XAI_API_KEY:-}
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
-      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
-      - LOCAL_LLM_ENDPOINTS=${LOCAL_LLM_ENDPOINTS:-}
       - POD_IP=${POD_IP:-pipecat-manager}
       # Same value as ai-manager's (the model list the two services agree on).
       - LOCAL_LLM_MODELS=${LOCAL_LLM_MODELS:-[]}
@@ -1249,16 +1256,27 @@ services:
   # SIDECAR_PAIRS, which enforces this pairing automatically). Never restart
   # pipecat-manager in isolation.
   pipecat-script-runner:
-    image: voipbin/bin-pipecat-manager@sha256:077a86c2c6972cf390f826ac5e26688fd28a924711e21d7695672a202498bd40
+    image: voipbin/bin-pipecat-manager@sha256:33d8b83e67c4950a4e30a93f8e1912bec61e6a47004cb75875ed726e4defd903
     logging: *default-logging
     restart: always
     network_mode: "service:pipecat-manager"
     depends_on:
       pipecat-manager:
         condition: service_healthy
-    # The runner holds no platform key: pipecat-manager reads the stored keys
-    # when a session starts and sends them with the start request.
+    # The platform keys of the voice AI pipeline are read here, by the runner,
+    # from its environment (pipecat-manager itself holds none). An empty value
+    # leaves that provider unavailable. LOCAL_LLM_ENDPOINTS holds URLs and keys
+    # of self-hosted OpenAI-compatible servers ({name: {base_url, api_key}});
+    # empty disables them.
     environment:
+      - CARTESIA_API_KEY=${CARTESIA_API_KEY:-}
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - DEEPGRAM_API_KEY=${DEEPGRAM_API_KEY:-}
+      - XAI_API_KEY=${XAI_API_KEY:-}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - LOCAL_LLM_ENDPOINTS=${LOCAL_LLM_ENDPOINTS:-}
       # Google speech services read their credentials from this file. The
       # default is the dummy file init.sh creates (not a valid credential); set
       # GOOGLE_APPLICATION_CREDENTIALS in .env to a real service account file.
@@ -1267,8 +1285,33 @@ services:
       - ${GOOGLE_APPLICATION_CREDENTIALS:-./config/dummy-gcp-credentials.json}:/tmp/google_service_account.json:ro
     command: ["python", "/app/scripts/pipecat/main.py"]
 
+  # push-manager: push notifications (FCM) for incoming calls. No healthcheck:
+  # the image is distroless and has no probe binary. The FCM service account is
+  # a file: FCM_SERVICE_ACCOUNT_FILE in .env is the host path of the JSON file.
+  # The default /dev/null mounts an empty file, which push-manager treats as
+  # "FCM is not configured" (it still starts and reports every notification as
+  # not configured). The file is mounted read-only at the path the service reads.
+  push-manager:
+    image: voipbin/bin-push-manager@sha256:2066d1a700efd8ed0f4aceaa6cbd0683f309fccc2add7c1c13108af83df67dfb
+    logging: *default-logging
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      - DATABASE_DSN=root:${MYSQL_ROOT_PASSWORD}@tcp(${DB_HOST:-db}:${DB_PORT:-3306})/bin_manager
+      - RABBITMQ_ADDRESS=amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@${RABBITMQ_HOST:-rabbitmq}:${RABBITMQ_PORT:-5672}
+      - PROMETHEUS_ENDPOINT=/metrics
+      - PROMETHEUS_LISTEN_ADDRESS=:2112
+      - FCM_SERVICE_ACCOUNT_FILE=/run/secrets/fcm_service_account.json
+    volumes:
+      - ${FCM_SERVICE_ACCOUNT_FILE:-/dev/null}:/run/secrets/fcm_service_account.json:ro
+    command: ./push-manager
+
   queue-manager:
-    image: voipbin/bin-queue-manager@sha256:9502ec0b07737856b4ecc939357e0e1dfb6f60419f1413e6e925b3f0ed5fdbd8
+    image: voipbin/bin-queue-manager@sha256:7eec7c639dc98b38ab177578d568a037e8b4657ad4ca45392bbee242baf5a713
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1296,7 +1339,7 @@ services:
     command: ./queue-manager
 
   rag-manager:
-    image: voipbin/bin-rag-manager@sha256:19bc23b8dc207e17a54c396221ae708ad782444b2cb64338c43bac7fc267bd14
+    image: voipbin/bin-rag-manager@sha256:3fa622c1c3432f7a379a2c581791d51cebdea51034cc1bffdbdbca04fb5cab56
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1339,7 +1382,7 @@ services:
     command: ./rag-manager
 
   registrar-manager:
-    image: voipbin/bin-registrar-manager@sha256:dff35ba4b4ee08734fa1ce34e8edb651563a4d038e391e75a2c05891b3cdc77a
+    image: voipbin/bin-registrar-manager@sha256:4f70a8c70e0dad4315dbb8c48f120b4d9a921cc8228668e5984e371285914dab
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1371,7 +1414,7 @@ services:
     command: ./registrar-manager
 
   route-manager:
-    image: voipbin/bin-route-manager@sha256:936d0882d3b8a5fed4cde774dbdf7cda036435e63ff80578e623678c59a9f432
+    image: voipbin/bin-route-manager@sha256:4032e3c93e9ad2f5e72500a4ca9a27044c49ca6428b7b657d8b1c7367e413de9
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1402,7 +1445,7 @@ services:
     command: ./route-manager
 
   schedule-manager:
-    image: voipbin/bin-schedule-manager@sha256:d304932892df780ccfd8017d300a03bb3c3926a8cf978f83aef407fbcb9222b0
+    image: voipbin/bin-schedule-manager@sha256:a5bf3e05f2236eb5b553fc05e836f3ecc38f4e3be0f1ab0d669edd3fdf19db8d
     logging: *default-logging
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1445,7 +1488,7 @@ services:
   # server-production-mode-design.md section 3.6.
 
   storage-manager:
-    image: voipbin/bin-storage-manager@sha256:a55d7d1e63de05293b6eea817c5cab1eaa24c78b0721eb99b757c3c710783cf4
+    image: voipbin/bin-storage-manager@sha256:fd7d521a4a824aac2262a5a56a2c7bf35b70fe682237caeb5892f6fdab8998ac
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1487,7 +1530,7 @@ services:
     command: ./storage-manager
 
   tag-manager:
-    image: voipbin/bin-tag-manager@sha256:138a7ae5e06e3c5404e5c40ffd7bf805a9205b0d79294f6ef21652e605755678
+    image: voipbin/bin-tag-manager@sha256:0a44d42537d616229b0e5cdcf8b131c781f3943379d5529b2e549539fd5c7c3e
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1515,7 +1558,7 @@ services:
     command: ./tag-manager
 
   talk-manager:
-    image: voipbin/bin-talk-manager@sha256:c99655660e8d852b480e8620eb2dbaa2882591e0cc47d0145d3369bf717efb32
+    image: voipbin/bin-talk-manager@sha256:5e4a48c90ae974668f3d500fd530a39ee90dd5d7a9902b72306abbe943718920
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1543,7 +1586,7 @@ services:
     command: ./talk-manager
 
   timeline-manager:
-    image: voipbin/bin-timeline-manager@sha256:e7dcf6366c28f6fed79879beb5737be9c25ce12cfeaa88dd981830ca04172a3a
+    image: voipbin/bin-timeline-manager@sha256:88cd022fbf6f1aabe6ca7c97fbeb1b0082d931c0fc5b5d6bd10fa2cb43b165c0
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1582,7 +1625,7 @@ services:
     command: ./timeline-manager
 
   transcribe-manager:
-    image: voipbin/bin-transcribe-manager@sha256:613f78f9e67c48d2e04900e950200c602977cd7e34f2e8bf3f3ff5f0e362130e
+    image: voipbin/bin-transcribe-manager@sha256:a45b8f2b0061229c3ab6003b922f4fcffae0765e6f799ad19bfb549a8b2722ce
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1599,12 +1642,6 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
-      # Encryption key for stored config secrets. init.sh generates the key
-      # at install time and writes it to .env only. Empty still starts
-      # transcribe-manager, but storing such a secret then fails. Back up .env.
-      # It protects the provider keys kept in the database; install, update all
-      # and update keys store the provider keys of .env there.
-      - TRANSCRIBE_CONFIG_ENCRYPTION_KEYS=${TRANSCRIBE_CONFIG_ENCRYPTION_KEYS:-}
       - DATABASE_DSN=root:${MYSQL_ROOT_PASSWORD}@tcp(${DB_HOST:-db}:${DB_PORT:-3306})/bin_manager
       - RABBITMQ_ADDRESS=amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@${RABBITMQ_HOST:-rabbitmq}:${RABBITMQ_PORT:-5672}
       - REDIS_ADDRESS=${REDIS_HOST:-redis}:${REDIS_PORT:-6379}
@@ -1612,19 +1649,48 @@ services:
       - REDIS_DATABASE=1
       - PROMETHEUS_ENDPOINT=/metrics
       - PROMETHEUS_LISTEN_ADDRESS=:2112
-      # No longer read by the service (provider keys are stored settings in the
-      # database). Kept as the value `voipbin update keys` copies from, and for a
-      # rollback to an older image.
+      # AWS keys, read from the environment. An empty value leaves AWS
+      # Transcribe unavailable.
       - AWS_ACCESS_KEY=${AWS_ACCESS_KEY:-}
       - AWS_SECRET_KEY=${AWS_SECRET_KEY:-}
+      # Local STT sidecar (the local-stt profile); empty means no local provider.
+      - LOCAL_STT_ENDPOINT=${LOCAL_STT_ENDPOINT:-}
       - POD_IP=${POD_IP:-127.0.0.1}
       - GOOGLE_APPLICATION_CREDENTIALS=/tmp/google_service_account.json
     command: ./transcribe-manager
     volumes:
       - ${GOOGLE_APPLICATION_CREDENTIALS:-./config/dummy-gcp-credentials.json}:/tmp/google_service_account.json:ro
 
+  # localstt: local speech-to-text sidecar (Moonshine streaming, English and
+  # Spanish). Off by default: add the local-stt profile to COMPOSE_PROFILES in
+  # .env and set LOCAL_STT_ENDPOINT=http://localstt:8080 (README.md "Local
+  # speech-to-text and text-to-speech"). At most 4 real-time streams; a fifth is
+  # refused and transcribe-manager goes on to its other providers.
+  localstt:
+    image: voipbin/bin-transcribe-localstt@sha256:f6f6d9911e0f98b9f17fd94c959a282eba0c0fdf94ad07061db268e86538caf9
+    profiles: ["local-stt"]
+    logging: *default-logging
+    restart: always
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    cpus: 2
+    mem_limit: 1536m
+    environment:
+      - LOCAL_STT_LANGUAGES=en,es
+      - LOCAL_STT_MAX_STREAMS=4
+      - LOCAL_STT_FINAL_AFTER=3
+      - MOONSHINE_ORT_SINGLE_THREAD=1
+
   transfer-manager:
-    image: voipbin/bin-transfer-manager@sha256:0615220253e3c0077f9e5e4c062e20c89758770c04ff4393b9c4011b063b3392
+    image: voipbin/bin-transfer-manager@sha256:08168a53ac3ba0e2c4174da5595aabc195558c48d6d56012ac2a23fa7fb4bee9
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1652,7 +1718,7 @@ services:
     command: ./transfer-manager
 
   tts-manager:
-    image: voipbin/bin-tts-manager@sha256:b8a932459d2976dc1dec4116766c91a11571ab16c6b92d60ddcb7f49845fde93
+    image: voipbin/bin-tts-manager@sha256:0da3d1b0d75554e7a64186953b29dd8da6864ee1fd256865fcf75b47d509042b
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1670,12 +1736,6 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
-      # Encryption key for stored config secrets. init.sh generates the key
-      # at install time and writes it to .env only. Empty still starts
-      # tts-manager, but storing such a secret then fails. Back up .env.
-      # It protects the provider keys kept in the database; install, update all
-      # and update keys store the provider keys of .env there.
-      - TTS_CONFIG_ENCRYPTION_KEYS=${TTS_CONFIG_ENCRYPTION_KEYS:-}
       - DATABASE_DSN=root:${MYSQL_ROOT_PASSWORD}@tcp(${DB_HOST:-db}:${DB_PORT:-3306})/bin_manager
       - RABBITMQ_ADDRESS=amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@${RABBITMQ_HOST:-rabbitmq}:${RABBITMQ_PORT:-5672}
       - REDIS_ADDRESS=${REDIS_HOST:-redis}:${REDIS_PORT:-6379}
@@ -1683,12 +1743,13 @@ services:
       - REDIS_DATABASE=1
       - PROMETHEUS_ENDPOINT=/metrics
       - PROMETHEUS_LISTEN_ADDRESS=:2112
-      # No longer read by the service (provider keys are stored settings in the
-      # database). Kept as the value `voipbin update keys` copies from, and for a
-      # rollback to an older image.
+      # Provider keys, read from the environment. An empty value leaves the
+      # provider unavailable.
       - AWS_ACCESS_KEY=${AWS_ACCESS_KEY:-}
       - AWS_SECRET_KEY=${AWS_SECRET_KEY:-}
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
+      # Local TTS sidecar (the local-tts profile); empty means no local provider.
+      - LOCAL_TTS_ENDPOINT=${LOCAL_TTS_ENDPOINT:-}
       # tts-manager makes a missing GOOGLE_APPLICATION_CREDENTIALS fatal at
       # boot (same google.JWTConfigFromJSON check as storage-manager above),
       # so the credential env line AND the mount are both required for it to
@@ -1732,13 +1793,42 @@ services:
       - shared-data:/shared-data
     command: ["sh", "-c", "python3 -m http.server 80 -d /shared-data"]
 
+  # localtts: local text-to-speech sidecar (Piper through sherpa-onnx, English
+  # and Spanish). Off by default: add the local-tts profile to COMPOSE_PROFILES
+  # in .env and set LOCAL_TTS_ENDPOINT=http://localtts:8080. The image contains
+  # GPL-3.0 components in a process of its own (see
+  # /usr/share/doc/localtts/THIRD_PARTY_NOTICES inside the image); the Go service
+  # images do not.
+  localtts:
+    image: voipbin/bin-tts-localtts@sha256:d97840adf8c767cfd80093cfaf00553803660cbd4807e3b98fcce1ef3d9f06e1
+    profiles: ["local-tts"]
+    logging: *default-logging
+    restart: always
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    cpus: 1
+    mem_limit: 1g
+    environment:
+      - LOCAL_TTS_VOICE_EN=en_US-ljspeech-medium
+      - LOCAL_TTS_VOICE_ES=es_MX-claude-high
+      - LOCAL_TTS_THREADS=1
+      - LOCAL_TTS_MAX_CONCURRENCY=2
+
   # webchat-manager: pure RabbitMQ-RPC + MySQL + Redis service. The user-facing
   # webchat websocket lives in api-manager, not here, so no port is published and
   # no container_name is pinned (it ships no CLI for ops scripts to exec into).
   # Its widgets carry a direct_hash column; the table is created by its own
   # migrations, not by another service's container.
   webchat-manager:
-    image: voipbin/bin-webchat-manager@sha256:ab0972b37bd92467dd79e52387507925f47895c30afd9b83f5af5665f408aeb5
+    image: voipbin/bin-webchat-manager@sha256:f46ff43dcd7b5436c6938d82ec9464014161a5a4d21a6c798b8f4c9729939bcf
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1765,7 +1855,7 @@ services:
     command: ./webchat-manager
 
   webhook-manager:
-    image: voipbin/bin-webhook-manager@sha256:f944979f6e6d8aa628067f58f69e37e2c1aad1eb58e85f47e34414c9f7e61424
+    image: voipbin/bin-webhook-manager@sha256:517d1323cf5583aefcdcdf5754107423b04d801a0ba2b23e54868548762bf380
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1809,7 +1899,7 @@ services:
   # To avoid this, install mkcert: mkcert -install && rm -rf certs/ && ./scripts/init.sh
 
   square-admin:
-    image: voipbin/square-admin@sha256:67b3d0378f74c545160e7908a1a1f1980c92b953ee542dd3a0e2fc23ede63fb5
+    image: voipbin/square-admin@sha256:3017781061046f632c591f5162be77e11ff75d6a4038b6ec7aac6262d5db1d67
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
@@ -1838,7 +1928,7 @@ services:
       - REACT_APP_REGISTRAR_DOMAIN=${REGISTRAR_DOMAIN:-reg.voipbin.test}
 
   square-meet:
-    image: voipbin/square-meet@sha256:395a410f8d889f0200b0198752489cde565598dcb28fdddad6ec18642db23309
+    image: voipbin/square-meet@sha256:58bcd783ec1f1ff860f8dc73295223a47588e17324f3e1c70adc979d485999ad
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
@@ -1862,7 +1952,7 @@ services:
       - REACT_APP_CONFERENCE_DOMAIN=${CONFERENCE_DOMAIN:-conference.voipbin.test}
 
   square-talk:
-    image: voipbin/square-talk@sha256:36d28fbf1e0fff176ed122d2fd0632294a74766c4c1c1b7d3f5cab8be16c6eed
+    image: voipbin/square-talk@sha256:3bb0cf67a742b12cac239137c23ddfbd2947a33ed7859445ab88274298adb32b
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]

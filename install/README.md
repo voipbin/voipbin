@@ -76,9 +76,8 @@ start (`start.sh`), verification (waits up to 3 minutes for health checks),
 the first admin account and the preparation of that customer for PSTN
 calls ([Connecting a PSTN Carrier](#connecting-a-pstn-carrier)). Nothing has to be edited by hand first: every
 secret and certificate is generated, and AI/TTS/messaging provider keys are
-optional (put them in `.env`: the install stores them in the services' stored
-configs after the verification step, or add them later and run
-`sudo ./voipbin update keys`; see [Provider keys](#provider-keys)). It ends
+optional (put them in `.env` before the install, or add them later and run
+`sudo ./voipbin start`; see [Provider keys](#provider-keys)). It ends
 with the admin console URL, the admin email and a random password shown once.
 Running `sudo ./voipbin` with no arguments on a new checkout offers the same
 install.
@@ -229,10 +228,8 @@ directly as root (the classic way) still works, but unprivileged git plus
 `sudo ./voipbin` is the supported combination.
 
 `update all` takes a backup, updates the scripts, syncs image digests into
-your `docker-compose.yml`, runs the database migrations, stores the provider
-keys of `.env` in the services' stored configs (see
-[Provider keys](#provider-keys)), pulls and recreates containers, then verifies
-the stack. Containers are recreated, so expect a
+your `docker-compose.yml`, runs the database migrations, pulls and recreates
+containers, then verifies the stack. Containers are recreated, so expect a
 brief service interruption (calls and API requests in flight can fail).
 
 The full `docker-compose.yml.dist` and `.env.template` diff is authoritative:
@@ -246,223 +243,67 @@ conflict markers).
 
 After the merge, `docker compose config -q` should print nothing.
 
-#### Adopting the encryption keys, local LLM and timeline analysis settings
-
-Newer `docker-compose.yml.dist` and `.env.template` files carry settings that an
-older live `docker-compose.yml` does not have. The CLI never merges them (see
-above), so add them by hand before running `update all`. Until you do,
-everything keeps running as before, with these exceptions: ai-manager cannot
-store MCP server secrets, the API keys customers keep for their own LLM
-endpoints or the secrets of its stored configs, email-manager cannot store the
-secrets of its stored configs, and timeline-manager serves no analysis
-endpoints. The stored configs need the newer images of ai-manager,
-email-manager, message-manager, transcribe-manager, tts-manager and
-api-manager; `sudo ./voipbin update all` brings their digests from
-`versions.lock.dist` into your `docker-compose.yml`, so run it after the steps
-below. These five services, number-manager for its Telnyx account and
-pipecat-manager for its platform keys, read their provider credentials from the
-database only, so `update all` stops before
-it changes any image when a service that has a key in `.env` is not given its
-master key (see [Provider keys](#provider-keys)). The other services keep their
-current images, except number-manager, whose image moves too.
-
-Do **not** run `init.sh --yes` or `init.sh --force-reinit` to get the new
-keys: they regenerate the database and RabbitMQ passwords, which no longer
-match your existing volumes.
-
-1. In `docker-compose.yml`, copy these from `docker-compose.yml.dist`:
-   - `timeline-manager`: the `DATABASE_DSN` line (the same line other services
-     use, with your `DB_HOST`/`DB_PORT` settings if you changed them) and `db` with `condition: service_healthy` under `depends_on`.
-   - `pipecat-script-runner`: `GOOGLE_APPLICATION_CREDENTIALS` and the
-     `volumes:` entry for the credentials file. It holds no platform key any
-     more: remove its `CARTESIA_API_KEY`, `ELEVENLABS_API_KEY`, `OPENAI_API_KEY`,
-     `DEEPGRAM_API_KEY`, `XAI_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`
-     and `LOCAL_LLM_ENDPOINTS` lines.
-   - `pipecat-manager`: `PIPECAT_CONFIG_ENCRYPTION_KEYS`, `LOCAL_LLM_MODELS`,
-     and the `GOOGLE_API_KEY`, `OPENROUTER_API_KEY` and `LOCAL_LLM_ENDPOINTS`
-     lines (the other platform key lines are already there).
-   - `ai-manager`: `MCP_SECRET_ENCRYPTION_KEYS`, `ENGINE_BASE_KEY_ENCRYPTION_KEYS`,
-     `AI_CONFIG_ENCRYPTION_KEYS` and `LOCAL_LLM_MODELS`.
-   - `email-manager`: `EMAIL_CONFIG_ENCRYPTION_KEYS`.
-   - `tts-manager`: `TTS_CONFIG_ENCRYPTION_KEYS`.
-   - `transcribe-manager`: `TRANSCRIBE_CONFIG_ENCRYPTION_KEYS`.
-   - `message-manager`: `MESSAGE_CONFIG_ENCRYPTION_KEYS`.
-   - `number-manager`: `NUMBER_SECRET_ENCRYPTION_KEYS`.
-2. Create the nine encryption keys in `.env` if they are not there yet (a line
-   with an empty or quoted-empty value counts as not there). This appends
-   them without printing them:
-
-   ```bash
-   for k in MCP_SECRET_ENCRYPTION_KEYS ENGINE_BASE_KEY_ENCRYPTION_KEYS AI_CONFIG_ENCRYPTION_KEYS EMAIL_CONFIG_ENCRYPTION_KEYS TTS_CONFIG_ENCRYPTION_KEYS TRANSCRIBE_CONFIG_ENCRYPTION_KEYS MESSAGE_CONFIG_ENCRYPTION_KEYS NUMBER_SECRET_ENCRYPTION_KEYS PIPECAT_CONFIG_ENCRYPTION_KEYS; do
-     grep -Eq "^${k}=[^[:space:]\"']" .env || printf '\n%s=1:%s\n' "$k" "$(openssl rand -base64 32)" >> .env
-   done
-   ```
-
-3. `docker compose config -q` should print nothing, then continue with
-   `git pull --ff-only` and `sudo ./voipbin update all` as above.
-
-Back up `.env` (`voipbin backup` includes it). A lost encryption key cannot be
-recovered: whatever was stored under it becomes unreadable and has to be
-entered again. A malformed `MCP_SECRET_ENCRYPTION_KEYS` or
-`ENGINE_BASE_KEY_ENCRYPTION_KEYS` stops ai-manager from starting; a malformed or
-empty config key (`AI_CONFIG_ENCRYPTION_KEYS`, `EMAIL_CONFIG_ENCRYPTION_KEYS`,
-`TTS_CONFIG_ENCRYPTION_KEYS`, `TRANSCRIBE_CONFIG_ENCRYPTION_KEYS` or
-`MESSAGE_CONFIG_ENCRYPTION_KEYS`) does not stop its service, but stored config
-secrets cannot be saved until it is fixed; a malformed or empty
-`NUMBER_SECRET_ENCRYPTION_KEYS` does not stop number-manager either, but no
-phone number provider can be used and no provider secret can be stored; a
-malformed or empty `PIPECAT_CONFIG_ENCRYPTION_KEYS` does not stop pipecat-manager
-either, but no stored platform key can be used (AI sessions that need one are
-rejected) and none can be stored. The format is
-`<version>:<base64 of 32 random bytes>`, comma separated for several versions.
-A fresh install gets all nine keys from `init.sh`, and re-running `init.sh`
-keeps the values already in `.env`.
-
 #### Provider keys
 
-The provider keys of ai-manager, email-manager, message-manager,
-transcribe-manager, tts-manager and pipecat-manager are stored settings of those services, kept
-in the database and encrypted with the service's master key
-(`*_CONFIG_ENCRYPTION_KEYS`, and `PIPECAT_CONFIG_ENCRYPTION_KEYS` for
-pipecat-manager). The services no longer read the matching
-variables from the environment. `.env` is where you enter a key the first time:
+The services read their provider keys from their container environment. You
+enter a key once, in `.env`, and `docker-compose.yml` passes it to the service
+under the name the service reads. A key that is empty leaves its provider
+unavailable; nothing else is affected. After you change a key in `.env`, run
+`sudo ./voipbin start` (it recreates the containers whose environment
+changed). Nothing is stored in the database, so a rotated key is used as soon as
+the service restarts. Back up `.env` (`voipbin backup` includes it).
 
-| `.env` variable | Service | Stored key |
+| `.env` variable | Read by | Provider |
 |---|---|---|
-| `OPENAI_API_KEY` | ai-manager | `llm.openai_compat.api_key` |
-| `GOOGLE_API_KEY` | ai-manager | `llm.gemini.api_key` |
-| `SENDGRID_API_KEY` | email-manager | `sendgrid.api_key` |
-| `MAILGUN_API_KEY` | email-manager | `mailgun.api_key` |
-| `MESSAGEBIRD_API_KEY` | message-manager | `provider.messagebird.auth_token` |
-| `TELNYX_API_KEY` | message-manager | `provider.telnyx.auth_token` |
-| `AWS_ACCESS_KEY`, `AWS_SECRET_KEY` | transcribe-manager and tts-manager | `aws.access_key`, `aws.secret_key` (stored together) |
-| `ELEVENLABS_API_KEY` | tts-manager | `elevenlabs.api_key` |
-| `OPENAI_API_KEY` | pipecat-manager (its own copy) | `openai.api_key` |
-| `XAI_API_KEY` | pipecat-manager | `xai.api_key` |
-| `GOOGLE_API_KEY` | pipecat-manager (its own copy, Gemini only) | `google.api_key` |
-| `OPENROUTER_API_KEY` | pipecat-manager (platform OpenRouter key) | `openrouter.api_key` |
-| `DEEPGRAM_API_KEY` | pipecat-manager | `deepgram.api_key` |
-| `CARTESIA_API_KEY` | pipecat-manager | `cartesia.api_key` |
-| `ELEVENLABS_API_KEY` | pipecat-manager (its own copy) | `elevenlabs.api_key` |
-| `LOCAL_LLM_ENDPOINTS` | pipecat-manager | `local_llm.endpoints` (one line of JSON, at most 2020 bytes) |
+| `OPENAI_API_KEY` | ai-manager, pipecat-script-runner | OpenAI (AI features, voice AI) |
+| `GOOGLE_API_KEY` | ai-manager, interpret-manager, pipecat-script-runner | Google Gemini (summaries, assistant builder, call interpretation translation, voice AI) |
+| `XAI_API_KEY`, `DEEPGRAM_API_KEY`, `CARTESIA_API_KEY`, `OPENROUTER_API_KEY` | pipecat-script-runner | xAI, Deepgram, Cartesia, OpenRouter |
+| `ELEVENLABS_API_KEY` | tts-manager, pipecat-script-runner | ElevenLabs |
+| `AWS_ACCESS_KEY`, `AWS_SECRET_KEY` | transcribe-manager, tts-manager | AWS Transcribe and Polly (both keys of the pair are needed) |
+| `SENDGRID_API_KEY`, `MAILGUN_API_KEY`, `MAILGUN_WEBHOOK_SIGNING_KEY` | email-manager | Email; the signing key verifies Mailgun webhooks, without it every Mailgun webhook is rejected |
+| `MESSAGEBIRD_API_KEY` | message-manager | MessageBird |
+| `TELNYX_API_KEY` | message-manager, number-manager | Telnyx (SMS and phone numbers) |
+| `TELNYX_CONNECTION_ID`, `TELNYX_PROFILE_ID` | number-manager | Telnyx phone numbers (the connection id is needed to search, release and update numbers; the profile id is optional) |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_STATUS_CALLBACK_URL` | message-manager (all three), number-manager (the first two) | Twilio |
+| `LOCAL_LLM_ENDPOINTS` | pipecat-script-runner | Self-hosted OpenAI-compatible servers, one line of JSON |
+| `GITHUB_MCP_OAUTH_CLIENT_ID` and `_CLIENT_SECRET`, and the same pairs for `LINEAR_`, `ASANA_`, `HUBSPOT_` | ai-manager | MCP OAuth apps you registered at each vendor; empty disables the vendor |
+| `LOCAL_STT_ENDPOINT`, `LOCAL_TTS_ENDPOINT` | transcribe-manager, tts-manager | Local speech sidecars (below) |
+| `FCM_SERVICE_ACCOUNT_FILE` | push-manager | Host path of a Firebase service account JSON file, for push notifications. Empty: push-manager runs and reports push as not configured. The file must exist: a path that does not exist makes Docker create a directory there |
 
-`sudo ./voipbin install`, `sudo ./voipbin update all` and
-`sudo ./voipbin update keys` copy each of these values into the stored config
-of its service when that key is not stored yet. The value reaches the service
-on standard input only; it is never printed, never on a command line and never
-written anywhere. A key that is already stored is never touched, so running it
-again is safe. `update all` does this after the database migrations and before
-the containers are recreated, so the new services find their keys when they
-start, and a failure leaves the running containers untouched (exit code 20).
-`MAILGUN_WEBHOOK_SIGNING_KEY` is not in `.env`: store it with
-`email-control config set --key mailgun.webhook_signing_key` (see CHANGELOG).
+`MCP_SECRET_ENCRYPTION_KEYS` and `ENGINE_BASE_KEY_ENCRYPTION_KEYS` are not
+provider keys: they encrypt the MCP server secrets and the keys customers store
+for their own LLM endpoints inside ai-manager. `init.sh` generates them and
+keeps the values already in `.env`. A malformed value stops ai-manager from
+starting; an empty one lets it start with a warning, but those secrets then
+cannot be saved. A lost key cannot be recovered. The format is
+`<version>:<base64 of 32 random bytes>`, comma separated for several versions.
 
-What this means for you:
+`sudo ./voipbin status` shows each optional provider key as `set` (a value is
+in `.env`) or `empty` (never the value). A pair such as `AWS_ACCESS_KEY` with
+`AWS_SECRET_KEY` is `set` only when both are in `.env`.
 
-- **A key in `.env` changes nothing once it is stored.** Rotate a stored key
-  with `docker compose exec -T <service> /app/bin/<name>-control config set --key <key> --actor-id <uuid>`
-  (`<name>` is `ai`, `email`, `message`, `transcribe`, `tts` or `pipecat`; the value is read from
-  standard input) or with the admin API. A key that is not stored
-  yet is stored by `sudo ./voipbin update keys` (no restart is needed).
-- **`config clear` removes the key.** The service then has no key; it does not
-  fall back to the environment. A value that is still in `.env` is stored
-  again by the next `update all` or `update keys`, so remove it from `.env` as
-  well when you want a key gone for good.
-- **Some keys live in two services.** `OPENAI_API_KEY`, `GOOGLE_API_KEY` and
-  `ELEVENLABS_API_KEY` are stored for pipecat-manager as well (its platform
-  keys, used by AI voice sessions) and separately for ai-manager or
-  tts-manager. pipecat-manager and pipecat-script-runner do not read them from
-  `.env`; the daemon reads the stored keys when a session starts and hands them to
-  the runner, so a rotated key is used by the next session without a restart.
-  Rotate such a key in each service that holds it.
-  `TELNYX_API_KEY` is stored by message-manager (SMS) and, separately, by
-  number-manager (phone numbers, below): rotate it in both.
-- **Before `update all` an existing install needs the master keys** in `.env`
-  and in `docker-compose.yml` (the steps above). Without them `update all`
-  stops (code 20, stage `keys-preflight`) before it changes any image; add
-  them and run `update all` again.
-- **Back up `.env`.** A lost master key makes every key stored under it
-  unreadable; the key step then reports it. Roll back to an older
-  image only together with `.env`: the older image reads its keys from the
-  environment again, so keep `.env` and the database in step.
-- **A key that cannot be used as stored** (unreadable after a master key
-  change, or only one key of the AWS pair stored) is never overwritten. The
-  command prints the line that replaces it (`update keys` exits 20, `update all`
-  goes on). A stack on an old image without stored configs skips the step
-  with a warning; update the image and run `update keys`.
-- `voipbin start` and `update images` on a pinned install do not store keys; use
-  `update keys` after editing `.env`. An install without `versions.lock` (the
-  unpinned `update all` image path) tries after the restart, with no
-  pre-flight and no exit code: it only prints a warning when storing fails.
-- `sudo ./voipbin status` shows each key as `set` (stored in the database),
-  `pending` (in `.env`, not stored yet), `incomplete` (only one key of the AWS
-  pair is in `.env`) or `empty`. The AWS row is `set` when the pair is stored
-  in tts-manager or in transcribe-manager. `OPENAI_API_KEY`, `GOOGLE_API_KEY` and
-  `ELEVENLABS_API_KEY` are `set` only when every service that holds them has
-  the key stored (ai-manager or tts-manager, and pipecat-manager); with the key
-  in `.env` and one copy missing the row is `pending`, and with only one copy
-  stored and `.env` empty it is `empty`. When the database cannot be asked
-  (stack down), the row falls back to what `.env` has. Two rows show the phone
-  numbers of number-manager: `TELNYX_CONNECTION_ID (numbers)` is `set` when the
-  Telnyx provider has a stored secret, `pending` when `TELNYX_API_KEY` and
-  `TELNYX_CONNECTION_ID` are in `.env` and not stored yet, `incomplete` with a
-  connection id and no token; `TWILIO_SID + TWILIO_API_KEY` is `set` when Twilio
-  is stored and `incomplete` when only `.env` has it (see below). A token
-  without a connection id shows `empty` on the numbers row (it is the SMS-only
-  setup). With the stack down the Telnyx row shows what `.env` has, which is not
-  a check of the database, and the Twilio row shows `empty` (nothing of it is
-  ever stored from `.env`).
+#### Local speech-to-text and text-to-speech (optional)
 
-#### Phone numbers (number-manager)
+Two optional sidecars run speech recognition and synthesis on your own host, so
+the voice AI and the call interpretation can work without a cloud speech
+provider. Both are off by default; each is a Docker Compose profile.
 
-number-manager keeps the account it buys, searches, releases and updates phone
-numbers with in the database too: the `telnyx` row of its providers holds an
-encrypted secret (the Telnyx API key) and the non-secret `connection_id` and
-optional `profile_id`. The secret is encrypted with `NUMBER_SECRET_ENCRYPTION_KEYS`
-(generated by `init.sh`, see above). The service no longer reads `TELNYX_*` or
-`TWILIO_*` from its environment. `sudo ./voipbin install`, `update all` and
-`update keys` copy the Telnyx account of `.env` into that row:
+| Profile | Sidecar | Set in `.env` | Notes |
+|---|---|---|---|
+| `local-stt` | `localstt` (Moonshine, English and Spanish) | `LOCAL_STT_ENDPOINT=http://localstt:8080` | at most 4 real-time streams; a fifth is refused and transcribe-manager goes on to its other providers; about 2 CPUs and 1.5 GB of memory |
+| `local-tts` | `localtts` (Piper through sherpa-onnx, English and Spanish) | `LOCAL_TTS_ENDPOINT=http://localtts:8080` | about 1 CPU and 1 GB of memory. The image contains GPL-3.0 licensed components in a process of its own; the notices are in `/usr/share/doc/localtts/THIRD_PARTY_NOTICES` inside the image. The VoIPBin service images do not contain them |
 
-| `.env` variable | Stored as |
-|---|---|
-| `TELNYX_API_KEY` | the secret of the `telnyx` provider |
-| `TELNYX_CONNECTION_ID` | `connection_id` (required for a stored secret) |
-| `TELNYX_PROFILE_ID` | `profile_id` (optional) |
+To turn one on, add its profile to `COMPOSE_PROFILES` in `.env` (keep the value
+that is already there, for example `internal-dns`: `COMPOSE_PROFILES=internal-dns,local-stt`),
+set the endpoint, and run `sudo ./voipbin start`. `init.sh --force-reinit`
+rewrites `.env`, so add the profile and the endpoint again afterwards. The
+endpoint is read when the service starts. When the sidecar is down, the service
+falls back to its other providers. Turning a sidecar on in a Komodo install
+(`COMPOSE_PROFILES` is not synced to Komodo) is not verified.
 
-- It only fills a provider that has no stored secret yet. A provider with a
-  stored secret is never touched (also not when you disabled it). When the row
-  already holds a different connection id than `.env`, the installer leaves it
-  alone and prints the commands, so a token is never paired with another
-  account's connection.
-- The API key goes in on standard input only. The connection and profile ids are
-  not secret and are passed as arguments of `number-control provider update`.
-- `update all` stores before the containers are recreated, so number purchase,
-  search and release have no gap. The unpinned `update` path (no
-  `versions.lock`) stores after the restart and only warns when it fails.
-- **Rotate** with
-  `docker compose exec -T number-manager /app/bin/number-control provider secret set --name telnyx --actor-id <uuid>`
-  (value on standard input) or the admin API; a change in `.env` alone does not
-  reach the stored key. `provider secret delete` leaves the provider without a
-  secret and does **not** go back to the environment; a value still in `.env`
-  is stored again by the next `update all` or `update keys`.
-- **A Telnyx key without `TELNYX_CONNECTION_ID`** cannot be stored (the service
-  refuses a secret without it), so number search, release and update cannot use
-  Telnyx. If you use Telnyx for SMS only, ignore the note the installer prints
-  for it; otherwise put the connection id of your Telnyx account in `.env` and
-  run `sudo ./voipbin update keys`.
-- **Twilio is not copied from `.env`.** The service needs the account SID, a
-  trunk SID and the account auth token (an API key SID starting with `SK` is not
-  supported). Enter them with `number-control provider update --name twilio
-  --actor-id <uuid> --config sid=<account SID> --config trunk_sid=<trunk SID>`
-  and then `provider secret set --name twilio --actor-id <uuid>` (token on
-  standard input); Twilio stays disabled until you enable it with the admin API.
-  The previously pinned number-manager image could not use Twilio, so no
-  existing Twilio setup is lost.
-- Only non-secret values reach a command line. The API key never does.
-- On a fresh install the number-manager log can show "No provider is usable for a
-  number purchase" once at its start: the installer stores the account right
-  after the containers start. The providers are read from the database on use,
-  so the warning goes away at the next start and nothing has to be restarted.
+The upstream Moonshine package prints a non-commercial notice when it downloads a
+non-English model, while the upstream license text says the streaming models are
+MIT; the sidecar uses the MIT streaming models. Check the terms for your own use.
 
 #### Exit codes of `update all`
 
@@ -481,7 +322,6 @@ optional `profile_id`. The secret is encrypted with `NUMBER_SECRET_ENCRYPTION_KE
 | 17 | Verification: containers are starting, unhealthy or restarting (names are printed; the API ping is still attempted) |
 | 18 | Verification: containers are healthy but the api-manager `/ping` failed |
 | 19 | Verification: problem containers and a failed api-manager `/ping` |
-| 20 | Provider keys could not be stored: the master key is missing for a service that has a key in `.env` (`stage=keys-preflight`, before any image changed), or storing failed (`stage=keys`, before `up -d`; running containers untouched). `update keys` also exits 20 when a service runs an old image without stored configs (its keys are skipped), or a key needs your attention |
 | 21 | Komodo is not available (installs set up with Komodo only): the check before the backup (`stage=komodo-preflight`; no backup was taken and no image pulled yet), the pull, `up` or the later convergence could not reach it. The message names the part that failed; see the Komodo section. A certificate value that cannot be synced in that first check ends the run with its own code (2 rejected value, 1 other failure) |
 | 64 | Unknown `update` subcommand |
 | 130 | Interrupted by the user |
@@ -783,11 +623,8 @@ of its own).
    `DATABASE_ASTERISK_PASSWORD`, and `POSTGRES_PASSWORD` with brand-new
    random values (`AMI_PASSWORD` is the one exception since VOIP-1329 — it's
    always the fixed `asterisk`, never regenerated; an existing valid
-   value of each of the nine encryption keys (`MCP_SECRET_ENCRYPTION_KEYS`,
-   `ENGINE_BASE_KEY_ENCRYPTION_KEYS`, `AI_CONFIG_ENCRYPTION_KEYS`,
-   `EMAIL_CONFIG_ENCRYPTION_KEYS`, `TTS_CONFIG_ENCRYPTION_KEYS`,
-   `TRANSCRIBE_CONFIG_ENCRYPTION_KEYS`, `MESSAGE_CONFIG_ENCRYPTION_KEYS`,
-   `NUMBER_SECRET_ENCRYPTION_KEYS`, `PIPECAT_CONFIG_ENCRYPTION_KEYS`) is also kept).
+   value of each of the two encryption keys (`MCP_SECRET_ENCRYPTION_KEYS`,
+   `ENGINE_BASE_KEY_ENCRYPTION_KEYS`) is also kept).
    Those new values will
    not match the credentials already baked into your existing database and
    RabbitMQ Docker volumes, so your services will fail to authenticate
@@ -1479,8 +1316,8 @@ VoIPBin Install orchestrates a microservices architecture with four core layers:
   under 15 GiB (configurable via `DOCTOR_DISK_MIN_GB`/`DOCTOR_DISK_WARN_GB`).
   Budget more over time for call recordings and DB growth.
 - **CPU/RAM**: not automatically checked yet (tracked as a follow-up). The
-  full stack is Docker Compose across ~50 containers depending on mode: 32
-  of VoIPBin's 33 backend Go microservices (`bin-sentinel-manager` needs a
+  full stack is Docker Compose across ~55 containers depending on mode and
+  enabled profiles: 34 of VoIPBin's 35 backend Go microservices (`bin-sentinel-manager` needs a
   Kubernetes API and isn't part of this Compose-based install), the
   SIP/media stack (Kamailio, RTPEngine, 3x Asterisk + their AMI/ARI proxy
   sidecars), supporting infrastructure (MySQL, Redis, RabbitMQ, PostgreSQL,
@@ -1540,7 +1377,7 @@ mkcert -install
 > | Admin Account (opt-in, `VOIPBIN_SANDBOX_DEV_SEED=true`) | `admin@localhost` / `admin@localhost` |
 > | Extensions (opt-in, `VOIPBIN_SANDBOX_DEV_SEED=true`) | `1000` / `pass1000`, `2000` / `pass2000`, `3000` / `pass3000` |
 > | JWT Secret | Auto-generated in `.env` |
-> | Stored-secret encryption keys (ai-manager, email-manager, tts-manager, transcribe-manager, message-manager, number-manager, pipecat-manager) | Randomly generated per install, in `.env` (`MCP_SECRET_ENCRYPTION_KEYS`, `ENGINE_BASE_KEY_ENCRYPTION_KEYS`, `AI_CONFIG_ENCRYPTION_KEYS`, `EMAIL_CONFIG_ENCRYPTION_KEYS`, `TTS_CONFIG_ENCRYPTION_KEYS`, `TRANSCRIBE_CONFIG_ENCRYPTION_KEYS`, `MESSAGE_CONFIG_ENCRYPTION_KEYS`, `NUMBER_SECRET_ENCRYPTION_KEYS`, `PIPECAT_CONFIG_ENCRYPTION_KEYS`). Back up `.env`: a lost key cannot be recovered |
+> | Stored-secret encryption keys (ai-manager) | Randomly generated per install, in `.env` (`MCP_SECRET_ENCRYPTION_KEYS`, `ENGINE_BASE_KEY_ENCRYPTION_KEYS`); back up `.env`, a lost key cannot be recovered |
 >
 > The admin/extension credentials above are a dev/test seed account, off by default. It is only
 > created if you explicitly set `VOIPBIN_SANDBOX_DEV_SEED=true` in `.env`. Never set this on an
@@ -1873,8 +1710,7 @@ These commands use manager container CLIs for direct resource management:
 | `install [options]` | Guided install: host checks, configuration, host setup, start, verification, first admin account (see [Guided Install](#guided-install-sudo-voipbin-install)) |
 | `init` | Generate configuration only (.env, certs); `install` runs it for you |
 | `version [--json]` | Show pinned image versions (table or JSON) |
-| `update [images/scripts/all]` | Update Docker images or scripts (pinned repos: `update all` = full safe upgrade: backup, git pull, migrate, store provider keys, recreate, verify) |
-| `update keys [--check]` | Store the provider keys of `.env` that are not stored yet in the services (safe to repeat, never overwrites a stored key) |
+| `update [images/scripts/all]` | Update Docker images or scripts (pinned repos: `update all` = full safe upgrade: backup, git pull, migrate, recreate, verify) |
 | `update --check` | Dry-run to preview updates |
 | `backup` | Full data backup (MySQL + recordings + config) into `backups/<ts>/` |
 | `restore <ts> --force` | Restore DATA from a backup (DESTRUCTIVE; services must be stopped except db/redis) |
@@ -2012,12 +1848,11 @@ ELEVENLABS_API_KEY=...
 CARTESIA_API_KEY=...
 ```
 
-Store the keys in the services (a key is stored once; see
-[Provider keys](#provider-keys) for rotating one). pipecat-manager reads its
-stored keys when a session starts, so no restart is needed:
+Apply the keys (see [Provider keys](#provider-keys)). The voice AI runner reads
+them from its environment, so it is recreated by:
 
 ```bash
-sudo ./voipbin update keys
+sudo ./voipbin start
 ```
 
 ### AI Manager Services
@@ -2028,6 +1863,8 @@ sudo ./voipbin update keys
 | `pipecat-manager` | (no container_name — use `docker compose ps pipecat-manager`) | Real-time voice AI pipeline orchestration |
 | `transcribe-manager` | (no container_name — use `docker compose ps transcribe-manager`) | Speech-to-text processing |
 | `tts-manager` | voipbin-tts-mgr | Text-to-speech synthesis |
+| `interpret-manager` | (no container_name — use `docker compose ps interpret-manager`) | Real-time call interpretation (translation) |
+| `push-manager` | (no container_name — use `docker compose ps push-manager`) | Mobile push notifications (needs `FCM_SERVICE_ACCOUNT_FILE`) |
 
 ### Use Cases
 
@@ -2131,15 +1968,13 @@ Add API keys to your `.env` file to enable telephony and messaging features:
 # Telephony Providers (for PSTN connectivity)
 TELNYX_API_KEY=KEY...
 TELNYX_CONNECTION_ID=...
-# Twilio is not read from .env: see "Phone numbers (number-manager)" under Provider keys
 
 # Email Providers
 SENDGRID_API_KEY=SG...
 MAILGUN_API_KEY=...
 ```
 
-Then run `sudo ./voipbin update keys` to store them in the services
-([Provider keys](#provider-keys)).
+Then run `sudo ./voipbin start` to apply them ([Provider keys](#provider-keys)).
 
 > **Tip:** For AI configuration (OpenAI, Deepgram, ElevenLabs), see the [AI Voice Agents](#ai-voice-agents) section.
 
@@ -2440,21 +2275,25 @@ email [support@voipbin.net](mailto:support@voipbin.net).
 
 ### External Services (Optional)
 
-The keys marked (stored) are copied into the services' stored configs by
-`install`, `update all` and `update keys`; see [Provider keys](#provider-keys).
+Every variable below is passed to the services named in
+[Provider keys](#provider-keys); an empty value leaves that provider unavailable.
 
 | Variable | Service |
 |----------|---------|
-| `OPENAI_API_KEY` | OpenAI (AI features) (stored for ai-manager and, separately, for pipecat-manager) |
-| `GOOGLE_API_KEY` | Google AI (Gemini; stored for ai-manager and, separately, for pipecat-manager) |
-| `OPENROUTER_API_KEY` | OpenRouter (platform-managed models such as Claude, Llama, DeepSeek, Qwen, Mistral; stored for pipecat-manager). Empty key: these models are rejected with `OpenRouter is not configured`. Invalid non-empty key: OpenRouter's 401 is classified as an authentication error. |
-| `XAI_API_KEY`, `DEEPGRAM_API_KEY`, `CARTESIA_API_KEY` | xAI, Deepgram and Cartesia (stored for pipecat-manager) |
+| `OPENAI_API_KEY` | OpenAI (AI features and voice AI) |
+| `GOOGLE_API_KEY` | Google AI (Gemini: summaries, assistant builder, call interpretation, voice AI) |
+| `OPENROUTER_API_KEY` | OpenRouter (platform-managed models such as Claude, Llama, DeepSeek, Qwen, Mistral). Empty key: these models are rejected with `OpenRouter is not configured`. Invalid non-empty key: OpenRouter's 401 is classified as an authentication error. |
+| `XAI_API_KEY`, `DEEPGRAM_API_KEY`, `CARTESIA_API_KEY` | xAI, Deepgram and Cartesia (voice AI) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | GCP service account JSON path |
-| `LOCAL_LLM_ENDPOINTS`, `LOCAL_LLM_MODELS` | Self-hosted OpenAI-compatible LLM servers (off by default; the endpoints are stored for pipecat-manager like a provider key, the models are read from `.env`; format and enabling order in `.env.template`) |
-| `TWILIO_SID`, `TWILIO_API_KEY` | Not stored from `.env`: Twilio is entered with `number-control` (see Provider keys, Phone numbers) |
-| `TELNYX_API_KEY`, `TELNYX_CONNECTION_ID`, `TELNYX_PROFILE_ID` | Telnyx (phone numbers of number-manager and the SMS/MMS token of message-manager; both are stored) |
-| `SENDGRID_API_KEY` | SendGrid (email) (stored) |
-| `AWS_ACCESS_KEY`, `AWS_SECRET_KEY` | AWS (transcription, text-to-speech) (stored) |
+| `LOCAL_LLM_ENDPOINTS`, `LOCAL_LLM_MODELS` | Self-hosted OpenAI-compatible LLM servers (off by default; format and enabling order in `.env.template`) |
+| `LOCAL_STT_ENDPOINT`, `LOCAL_TTS_ENDPOINT` | Local speech sidecars (profiles `local-stt` and `local-tts`) |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_STATUS_CALLBACK_URL` | Twilio (SMS and phone numbers) |
+| `TELNYX_API_KEY`, `TELNYX_CONNECTION_ID`, `TELNYX_PROFILE_ID` | Telnyx (phone numbers and SMS/MMS) |
+| `MESSAGEBIRD_API_KEY` | MessageBird (SMS) |
+| `SENDGRID_API_KEY`, `MAILGUN_API_KEY`, `MAILGUN_WEBHOOK_SIGNING_KEY` | Email providers and the Mailgun webhook signature |
+| `AWS_ACCESS_KEY`, `AWS_SECRET_KEY` | AWS (transcription, text-to-speech) |
+| `FCM_SERVICE_ACCOUNT_FILE` | Push notifications (host path of a Firebase service account JSON file) |
+
 
 ---
 

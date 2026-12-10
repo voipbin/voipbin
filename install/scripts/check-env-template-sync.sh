@@ -56,6 +56,10 @@ INIT_SCRIPTS=(
 #    ${VAR:-default} with a default matching the template (feature off), and
 #    init.sh does not write them because they are an operator opt-in:
 #    LOCAL_LLM_MODELS ([]) and LOCAL_LLM_ENDPOINTS (empty).
+#
+# 5. development seed switch - read by start.sh and off by default; init.sh
+#    never writes it (voipbin-cli.py lists it in ENV_CHECK_EXEMPT for the same
+#    reason): VOIPBIN_SANDBOX_DEV_SEED.
 TEMPLATE_ONLY_VARS=(
     # compose-internal-default
     DB_HOST
@@ -76,6 +80,8 @@ TEMPLATE_ONLY_VARS=(
     # optional-feature-default
     LOCAL_LLM_MODELS
     LOCAL_LLM_ENDPOINTS
+    # development seed switch
+    VOIPBIN_SANDBOX_DEV_SEED
 )
 
 is_excluded() {
