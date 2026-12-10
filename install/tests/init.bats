@@ -1759,7 +1759,7 @@ exit 0'
     setup_dns() { :; }
     # A shell variable of the same name would shadow nothing in init.sh, but
     # keep the process clean so the tests only see what .env says.
-    unset MCP_SECRET_ENCRYPTION_KEYS ENGINE_BASE_KEY_ENCRYPTION_KEYS AI_CONFIG_ENCRYPTION_KEYS EMAIL_CONFIG_ENCRYPTION_KEYS TTS_CONFIG_ENCRYPTION_KEYS TRANSCRIBE_CONFIG_ENCRYPTION_KEYS MESSAGE_CONFIG_ENCRYPTION_KEYS NUMBER_SECRET_ENCRYPTION_KEYS PIPECAT_CONFIG_ENCRYPTION_KEYS LOCAL_LLM_MODELS LOCAL_LLM_ENDPOINTS
+    unset MCP_SECRET_ENCRYPTION_KEYS ENGINE_BASE_KEY_ENCRYPTION_KEYS LOCAL_LLM_MODELS LOCAL_LLM_ENDPOINTS
 }
 
 # A fresh, valid single key: "1:" + base64 of 32 random bytes.
@@ -1774,9 +1774,8 @@ enc_env_value() {
 
 # enc_write_env <value>...: a minimal existing install .env (domain/mode match
 # the defaults so --yes and --force-reinit are accepted). The values go to the
-# variables of enc_names in order (MCP, ENGINE, AI, EMAIL, TTS, TRANSCRIBE,
-# MESSAGE, NUMBER, PIPECAT); a variable without an argument gets no line at all, so an install
-# from before the later keys existed is a call with fewer arguments.
+# variables of enc_names in order (MCP, ENGINE); a variable without an argument
+# gets no line at all.
 enc_write_env() {
     local -a names
     local i
@@ -1791,13 +1790,9 @@ EOF
     done
 }
 
-# enc_names: the nine encryption key variable names.
+# enc_names: the two encryption key variable names init.sh manages.
 enc_names() {
-    printf '%s\n' MCP_SECRET_ENCRYPTION_KEYS ENGINE_BASE_KEY_ENCRYPTION_KEYS \
-        AI_CONFIG_ENCRYPTION_KEYS EMAIL_CONFIG_ENCRYPTION_KEYS \
-        TTS_CONFIG_ENCRYPTION_KEYS TRANSCRIBE_CONFIG_ENCRYPTION_KEYS \
-        MESSAGE_CONFIG_ENCRYPTION_KEYS NUMBER_SECRET_ENCRYPTION_KEYS \
-        PIPECAT_CONFIG_ENCRYPTION_KEYS
+    printf '%s\n' MCP_SECRET_ENCRYPTION_KEYS ENGINE_BASE_KEY_ENCRYPTION_KEYS
 }
 
 # enc_new_keys <count>: sets the array ENC_KEYS to <count> fresh valid keys.
@@ -1807,7 +1802,7 @@ enc_new_keys() {
     for ((i = 0; i < $1; i++)); do ENC_KEYS+=("$(enc_new_key)"); done
 }
 
-@test "init.sh generates nine different 1:<base64 32 bytes> encryption keys on a fresh install" {
+@test "init.sh generates two different 1:<base64 32 bytes> encryption keys on a fresh install" {
     enc_prepare
 
     run main --yes
@@ -1821,8 +1816,8 @@ enc_new_keys() {
         [[ "$(printf '%s' "${value#1:}" | base64 -d | wc -c)" -eq 32 ]]
         seen+=("$value")
     done < <(enc_names)
-    [[ "${#seen[@]}" -eq 9 ]]
-    [[ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -eq 9 ]]
+    [[ "${#seen[@]}" -eq 2 ]]
+    [[ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -eq 2 ]]
     # The .env file itself is not world readable.
     [[ "$(stat -c %a "$TEST_TEMP_DIR/.env")" == "600" ]]
 }
@@ -1844,7 +1839,7 @@ enc_new_keys() {
 
 @test "init.sh --yes overwrite keeps existing valid encryption keys (other generated values change)" {
     enc_prepare
-    enc_new_keys 9
+    enc_new_keys 2
     enc_write_env "${ENC_KEYS[@]}"
 
     run main --yes
@@ -1863,7 +1858,7 @@ enc_new_keys() {
 
 @test "init.sh --force-reinit keeps existing valid encryption keys" {
     enc_prepare
-    enc_new_keys 9
+    enc_new_keys 2
     enc_write_env "${ENC_KEYS[@]}"
 
     run main --force-reinit --yes
@@ -2075,198 +2070,6 @@ EOF
     cmp "$TEST_TEMP_DIR/.env" "$TEST_TEMP_DIR/.env.before"
 }
 
-@test "init.sh on an install from before the config keys keeps the old keys and generates the five config keys" {
-    enc_prepare
-    local mcp engine
-    mcp="$(enc_new_key)"; engine="$(enc_new_key)"
-    # Two-argument call: no config key lines at all.
-    enc_write_env "$mcp" "$engine"
-    run grep -q 'CONFIG_ENCRYPTION_KEYS' "$TEST_TEMP_DIR/.env"
-    [[ "$status" -eq 1 ]]
-
-    run main --yes
-
-    [[ "$status" -eq 0 ]]
-    [[ "$(enc_env_value MCP_SECRET_ENCRYPTION_KEYS)" == "$mcp" ]]
-    [[ "$(enc_env_value ENGINE_BASE_KEY_ENCRYPTION_KEYS)" == "$engine" ]]
-    local name value
-    local -a seen=("$mcp" "$engine")
-    while read -r name; do
-        case "$name" in MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS) continue ;; esac
-        value="$(enc_env_value "$name")"
-        [[ "$value" =~ ^1:[A-Za-z0-9+/]{43}=$ ]]
-        seen+=("$value")
-    done < <(enc_names)
-    [[ "${#seen[@]}" -eq 9 ]]
-    [[ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -eq 9 ]]
-}
-
-@test "init.sh on an install that has the MCP, ENGINE, AI and EMAIL keys keeps them and generates only the tts, transcribe, message, number and pipecat keys" {
-    enc_prepare
-    enc_new_keys 4
-    enc_write_env "${ENC_KEYS[@]}"
-    run grep -qE '^((TTS|TRANSCRIBE|MESSAGE|PIPECAT)_CONFIG|NUMBER_SECRET)_ENCRYPTION_KEYS=' "$TEST_TEMP_DIR/.env"
-    [[ "$status" -eq 1 ]]
-
-    run main --yes
-
-    [[ "$status" -eq 0 ]]
-    local i name value
-    local -a seen=()
-    i=0
-    while read -r name; do
-        value="$(enc_env_value "$name")"
-        if [[ $i -lt 4 ]]; then
-            [[ "$value" == "${ENC_KEYS[$i]}" ]]
-        else
-            [[ "$value" =~ ^1:[A-Za-z0-9+/]{43}=$ ]]
-            [[ "$output" != *"$value"* ]]
-            [[ "$output" == *"Generated $name"* ]]
-        fi
-        seen+=("$value")
-        i=$((i + 1))
-    done < <(enc_names)
-    [[ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -eq 9 ]]
-    [[ "$output" == *"Kept existing AI_CONFIG_ENCRYPTION_KEYS"* ]]
-    [[ "$output" == *"Kept existing EMAIL_CONFIG_ENCRYPTION_KEYS"* ]]
-}
-
-@test "init.sh generates an empty config key and keeps the others" {
-    enc_prepare
-    local name other value
-    local -a cfg=(AI_CONFIG_ENCRYPTION_KEYS EMAIL_CONFIG_ENCRYPTION_KEYS TTS_CONFIG_ENCRYPTION_KEYS TRANSCRIBE_CONFIG_ENCRYPTION_KEYS MESSAGE_CONFIG_ENCRYPTION_KEYS NUMBER_SECRET_ENCRYPTION_KEYS PIPECAT_CONFIG_ENCRYPTION_KEYS)
-    for name in "${cfg[@]}"; do
-        enc_new_keys 9
-        local -a vals=("${ENC_KEYS[@]}")
-        local idx=0 n
-        while read -r n; do
-            if [[ "$n" == "$name" ]]; then vals[$idx]=""; fi
-            idx=$((idx + 1))
-        done < <(enc_names)
-        enc_write_env "${vals[@]}"
-
-        run main --yes
-
-        [[ "$status" -eq 0 ]]
-        value="$(enc_env_value "$name")"
-        [[ "$value" =~ ^1:[A-Za-z0-9+/]{43}=$ ]]
-        idx=0
-        while read -r other; do
-            if [[ "$other" == "$name" ]]; then
-                [[ "$value" != "${ENC_KEYS[$idx]}" ]]
-            else
-                [[ "$(enc_env_value "$other")" == "${ENC_KEYS[$idx]}" ]]
-            fi
-            idx=$((idx + 1))
-        done < <(enc_names)
-    done
-}
-
-@test "init.sh reuses a valid multi-key config list" {
-    enc_prepare
-    local k1 k2 mcp engine
-    mcp="$(enc_new_key)"; engine="$(enc_new_key)"
-    k1="$(enc_new_key)"; k2="2:$(openssl rand -base64 32)"
-    enc_write_env "$mcp" "$engine" "\"$k1, $k2\"" "\"$k2, $k1\"" "\"$k1, $k2\"" "\"$k2, $k1\"" "\"$k1, $k2\"" "\"$k2, $k1\"" "\"$k1, $k2\""
-
-    run main --yes
-
-    [[ "$status" -eq 0 ]]
-    [[ "$(enc_env_value AI_CONFIG_ENCRYPTION_KEYS)" == "$k1,$k2" ]]
-    [[ "$(enc_env_value EMAIL_CONFIG_ENCRYPTION_KEYS)" == "$k2,$k1" ]]
-    [[ "$(enc_env_value TTS_CONFIG_ENCRYPTION_KEYS)" == "$k1,$k2" ]]
-    [[ "$(enc_env_value TRANSCRIBE_CONFIG_ENCRYPTION_KEYS)" == "$k2,$k1" ]]
-    [[ "$(enc_env_value MESSAGE_CONFIG_ENCRYPTION_KEYS)" == "$k1,$k2" ]]
-    [[ "$(enc_env_value NUMBER_SECRET_ENCRYPTION_KEYS)" == "$k2,$k1" ]]
-    [[ "$(enc_env_value PIPECAT_CONFIG_ENCRYPTION_KEYS)" == "$k1,$k2" ]]
-}
-
-@test "init.sh keeps a malformed config key unchanged and warns that config secrets cannot be saved, not that ai-manager will not start" {
-    enc_prepare
-    local good name bad_value
-    good="$(enc_new_key)"
-    local -a bad_values=(
-        "$(openssl rand -base64 32)"                 # no version prefix
-        "1:$(openssl rand -base64 16)"               # 16 bytes
-        "$good,${good}"                              # duplicate version
-        "1:not-base64!"                              # not base64
-    )
-    local -a cfg_names=(AI_CONFIG_ENCRYPTION_KEYS EMAIL_CONFIG_ENCRYPTION_KEYS TTS_CONFIG_ENCRYPTION_KEYS TRANSCRIBE_CONFIG_ENCRYPTION_KEYS MESSAGE_CONFIG_ENCRYPTION_KEYS)
-    local idx
-    for idx in 0 1 2 3 4; do
-        name="${cfg_names[$idx]}"
-        for bad_value in "${bad_values[@]}"; do
-            local -a vals=("$good" "$good" "$good" "$good" "$good" "$good" "$good" "$good" "$good")
-            vals[$((idx + 2))]="$bad_value"
-            enc_write_env "${vals[@]}"
-
-            run main --yes
-
-            [[ "$status" -eq 0 ]]
-            [[ "$(enc_env_value "$name")" == "$bad_value" ]]
-            [[ "$output" == *"$name"* ]]
-            [[ "$output" == *"stored config secrets cannot be saved"* ]]
-            [[ "$output" != *"refuse to start"* ]]
-            [[ "$output" != *"$bad_value"* ]]
-            [[ "$output" != *"$good"* ]]
-        done
-    done
-}
-
-@test "init.sh keeps a malformed number key unchanged and warns about number-manager, not about ai-manager or config secrets" {
-    enc_prepare
-    local good bad_value
-    good="$(enc_new_key)"
-    local -a bad_values=(
-        "$(openssl rand -base64 32)"                 # no version prefix
-        "1:$(openssl rand -base64 16)"               # 16 bytes
-        "$good,${good}"                              # duplicate version
-        "1:not-base64!"                              # not base64
-    )
-    for bad_value in "${bad_values[@]}"; do
-        local -a vals=("$good" "$good" "$good" "$good" "$good" "$good" "$good" "$bad_value")
-        enc_write_env "${vals[@]}"
-
-        run main --yes
-
-        [[ "$status" -eq 0 ]]
-        [[ "$(enc_env_value NUMBER_SECRET_ENCRYPTION_KEYS)" == "$bad_value" ]]
-        [[ "$output" == *"NUMBER_SECRET_ENCRYPTION_KEYS"* ]]
-        [[ "$output" == *"number-manager cannot use any provider"* ]]
-        [[ "$output" != *"refuse to start"* ]]
-        [[ "$output" != *"stored config secrets cannot be saved"* ]]
-        [[ "$output" != *"$bad_value"* ]]
-        [[ "$output" != *"$good"* ]]
-    done
-}
-
-@test "init.sh keeps a malformed pipecat key unchanged and warns about pipecat-manager, not about ai-manager or config secrets" {
-    enc_prepare
-    local good bad_value
-    good="$(enc_new_key)"
-    local -a bad_values=(
-        "$(openssl rand -base64 32)"                 # no version prefix
-        "1:$(openssl rand -base64 16)"               # 16 bytes
-        "$good,${good}"                              # duplicate version
-        "1:not-base64!"                              # not base64
-    )
-    for bad_value in "${bad_values[@]}"; do
-        local -a vals=("$good" "$good" "$good" "$good" "$good" "$good" "$good" "$good" "$bad_value")
-        enc_write_env "${vals[@]}"
-
-        run main --yes
-
-        [[ "$status" -eq 0 ]]
-        [[ "$(enc_env_value PIPECAT_CONFIG_ENCRYPTION_KEYS)" == "$bad_value" ]]
-        [[ "$output" == *"PIPECAT_CONFIG_ENCRYPTION_KEYS"* ]]
-        [[ "$output" == *"pipecat-manager cannot use any stored platform key"* ]]
-        [[ "$output" != *"refuse to start"* ]]
-        [[ "$output" != *"stored config secrets cannot be saved"* ]]
-        [[ "$output" != *"$bad_value"* ]]
-        [[ "$output" != *"$good"* ]]
-    done
-}
-
 @test "init.sh keeps the ai-manager start warning wording for the keys that stop ai-manager" {
     enc_prepare
     local good
@@ -2281,37 +2084,12 @@ EOF
     [[ "$output" != *"stored config secrets cannot be saved"* ]]
 }
 
-@test "init.sh refuses to replace a config key written as an export line" {
-    enc_prepare
-    local k
-    k="$(enc_new_key)"
-    cat > "$TEST_TEMP_DIR/.env" <<EOF
-DOMAIN_MODE=internal
-BASE_DOMAIN=voipbin.test
-export EMAIL_CONFIG_ENCRYPTION_KEYS=$k
-EOF
-    cp "$TEST_TEMP_DIR/.env" "$TEST_TEMP_DIR/.env.before"
-
-    run main --yes
-
-    [[ "$status" -ne 0 ]]
-    [[ "$output" == *"VOIPBIN_INIT: status=error"* ]]
-    [[ "$output" == *"EMAIL_CONFIG_ENCRYPTION_KEYS"* ]]
-    [[ "$output" != *"$k"* ]]
-    cmp "$TEST_TEMP_DIR/.env" "$TEST_TEMP_DIR/.env.before"
-}
-
 @test ".env.template documents the encryption keys without any value" {
     local tmpl="$PROJECT_ROOT/.env.template"
     grep -qx 'MCP_SECRET_ENCRYPTION_KEYS=' "$tmpl"
     grep -qx 'ENGINE_BASE_KEY_ENCRYPTION_KEYS=' "$tmpl"
-    grep -qx 'AI_CONFIG_ENCRYPTION_KEYS=' "$tmpl"
-    grep -qx 'EMAIL_CONFIG_ENCRYPTION_KEYS=' "$tmpl"
-    grep -qx 'TTS_CONFIG_ENCRYPTION_KEYS=' "$tmpl"
-    grep -qx 'TRANSCRIBE_CONFIG_ENCRYPTION_KEYS=' "$tmpl"
-    grep -qx 'MESSAGE_CONFIG_ENCRYPTION_KEYS=' "$tmpl"
-    grep -qx 'NUMBER_SECRET_ENCRYPTION_KEYS=' "$tmpl"
-    grep -qx 'PIPECAT_CONFIG_ENCRYPTION_KEYS=' "$tmpl"
+    # The services no longer read the other *_CONFIG_ENCRYPTION_KEYS variables.
+    if grep -Eq '^(AI|EMAIL|TTS|TRANSCRIBE|MESSAGE|PIPECAT|BILLING)_CONFIG_ENCRYPTION_KEYS=|^NUMBER_SECRET_ENCRYPTION_KEYS=' "$tmpl"; then return 1; fi
     # The endpoints have no default: an empty value is never stored.
     grep -qx 'LOCAL_LLM_ENDPOINTS=' "$tmpl"
     # No key-shaped literal anywhere in the template.

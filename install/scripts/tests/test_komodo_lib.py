@@ -357,7 +357,7 @@ with socket.socket() as _s:
 # fixtures
 # ==============================================================================
 CONTAINER_KEYS = [k for k in K.KOMODO_REQUIRED_VARS]
-EMPTY_KEYS = ["OPENAI_API_KEY", "TWILIO_SID", "HOMER_URI"]
+EMPTY_KEYS = ["OPENAI_API_KEY", "TWILIO_ACCOUNT_SID", "HOMER_URI"]
 
 
 def key_value(key):
@@ -566,7 +566,7 @@ del os.environ["COMPOSE_PROJECT_NAME"]
 wr(sub, ".env", "COMPOSE_PROJECT_NAME=fromdotenv\n")
 check("G2 COMPOSE_PROJECT_NAME from .env", K.compose_project_name(sub) == "fromdotenv")
 check("G2 is_secret rule", all(K.is_secret_name(k) for k in ("DB_PASSWORD", "JWT_SECRET", "X_TOKEN", "API_SSL_PRIVKEY_BASE64",
-                                                             "RABBITMQ_DEFAULT_PASS", "OPENAI_API_KEY", "ENC_KEYS", "TWILIO_SID"))
+                                                             "RABBITMQ_DEFAULT_PASS", "OPENAI_API_KEY", "ENC_KEYS", "TWILIO_ACCOUNT_SID"))
       and not any(K.is_secret_name(k) for k in ("API_URL", "BASE_DOMAIN", "API_SSL_CERT_BASE64")))
 
 # ==============================================================================
@@ -583,8 +583,8 @@ refs = K.compose_refs(INSTALL)
 derived = sorted(k for k in init_keys if k in refs and k not in K.ENV_HOST_ONLY and init_keys[k] != "")
 check("G3 KOMODO_REQUIRED_VARS equals the init.sh and compose derivation", sorted(K.KOMODO_REQUIRED_VARS) == derived,
       str(set(derived) ^ set(K.KOMODO_REQUIRED_VARS)))
-check("G3 49 required keys (internal), 45 without the four certificate keys (external)",
-      len(K.KOMODO_REQUIRED_VARS) == 49 and len(set(K.KOMODO_REQUIRED_VARS) - set(K.CERT_KEYS)) == 45)
+check("G3 42 required keys (internal), 38 without the four certificate keys (external)",
+      len(K.KOMODO_REQUIRED_VARS) == 42 and len(set(K.KOMODO_REQUIRED_VARS) - set(K.CERT_KEYS)) == 38)
 check("G3 the nine host-written keys are all required and in init.sh",
       len(K.ENV_HOST_WRITTEN) == 9 and set(K.ENV_HOST_WRITTEN) <= set(K.KOMODO_REQUIRED_VARS) and set(K.ENV_HOST_WRITTEN) <= set(init_keys))
 check("G3 host-only keys are not compose references", not (set(K.ENV_HOST_ONLY) & refs))
@@ -1240,7 +1240,7 @@ env_after = rd(p, ".env")
 raw_before = K.read_env_raw(os.path.join(p, ".env"))
 check("G16a normal state: exit 0, marker present, mode adopted", rv == 0 and K.mode(p) == "adopted", (rv, err))
 want_moved = set(CONTAINER_KEYS)
-check("G16a all 47 eligible keys became Variables (no empty, no ineligible)", set(vars_of()) == want_moved and "OPTIONAL_NOTE" not in vars_of()
+check("G16a all 42 eligible keys became Variables (no empty, no ineligible)", set(vars_of()) == want_moved and "OPTIONAL_NOTE" not in vars_of()
       and all(v for v in vars_of().values()), set(vars_of()) ^ want_moved)
 check("G16a values are stored as written, quotes included", SRV.variables["VOIPBIN__CLICKHOUSE_ADDRESS"]["value"] == '"quoted:9000"')
 check("G16a secret-looking names are is_secret", SRV.variables["VOIPBIN__JWT_KEY"]["is_secret"] and not SRV.variables["VOIPBIN__API_URL"]["is_secret"])
@@ -1427,8 +1427,8 @@ check("G16f marker present with .env still holding keys: no strip, no import", r
 # external mode: certificate keys empty
 p = provision_case(external=True)
 rv, out, err = run(K.provision, p)
-check("G16g external mode with empty certificate keys passes through to the marker (45 Variables)",
-      rv == 0 and K.mode(p) == "adopted" and len(vars_of()) == 45 and not (set(K.CERT_KEYS) & set(vars_of())), (rv, len(vars_of()), err))
+check("G16g external mode with empty certificate keys passes through to the marker (38 Variables)",
+      rv == 0 and K.mode(p) == "adopted" and len(vars_of()) == 38 and not (set(K.CERT_KEYS) & set(vars_of())), (rv, len(vars_of()), err))
 ext_env = env_without_container_keys().replace("DOMAIN_MODE=internal", "DOMAIN_MODE=external")
 ext_vals = dict((k, v) for k, v in all_vals.items() if k not in K.CERT_KEYS)
 p = provision_case(env=ext_env, variables=ext_vals)

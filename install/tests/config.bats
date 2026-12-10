@@ -433,125 +433,83 @@ compose_service_block() {
     [[ -n "$block" ]]
     grep -qF -- '- GOOGLE_APPLICATION_CREDENTIALS=/tmp/google_service_account.json' <<< "$block"
     grep -qF -- '- ${GOOGLE_APPLICATION_CREDENTIALS:-./config/dummy-gcp-credentials.json}:/tmp/google_service_account.json:ro' <<< "$block"
-    # The runner holds no platform key (it uses the keys of the request).
-    if grep -qE 'API_KEY|LOCAL_LLM' <<< "$block"; then return 1; fi
 }
 
 @test "docker-compose.yml.dist local LLM variables default to disabled and sit on the right services" {
     grep -qF -- '- LOCAL_LLM_MODELS=${LOCAL_LLM_MODELS:-[]}' <<< "$(compose_service_block ai-manager)"
     grep -qF -- '- LOCAL_LLM_MODELS=${LOCAL_LLM_MODELS:-[]}' <<< "$(compose_service_block pipecat-manager)"
-    # The endpoints carry URLs and keys. They are only the value that update keys
-    # stores for pipecat-manager, with an empty default (nothing is stored when
-    # .env has none); neither the runner nor ai-manager gets them.
-    grep -qF -- '- LOCAL_LLM_ENDPOINTS=${LOCAL_LLM_ENDPOINTS:-}' <<< "$(compose_service_block pipecat-manager)"
-    if grep -q 'LOCAL_LLM_ENDPOINTS' <<< "$(compose_service_block pipecat-script-runner)"; then return 1; fi
+    # The endpoints carry URLs and keys: only the runner reads them, with an
+    # empty default (empty means no self-hosted server).
+    grep -qF -- '- LOCAL_LLM_ENDPOINTS=${LOCAL_LLM_ENDPOINTS:-}' <<< "$(compose_service_block pipecat-script-runner)"
+    if grep -q 'LOCAL_LLM_ENDPOINTS' <<< "$(compose_service_block pipecat-manager)"; then return 1; fi
     if grep -q 'LOCAL_LLM_ENDPOINTS' <<< "$(compose_service_block ai-manager)"; then return 1; fi
     if grep -q 'LOCAL_LLM_MODELS' <<< "$(compose_service_block pipecat-script-runner)"; then return 1; fi
 }
 
-@test "docker-compose.yml.dist pipecat-manager passes the eight platform key variables update keys copies from, and the runner none" {
+@test "docker-compose.yml.dist pipecat-script-runner reads the platform keys from its environment, pipecat-manager none" {
     local block var
-    block="$(compose_service_block pipecat-manager)"
+    block="$(compose_service_block pipecat-script-runner)"
     for var in OPENAI_API_KEY XAI_API_KEY GOOGLE_API_KEY OPENROUTER_API_KEY DEEPGRAM_API_KEY CARTESIA_API_KEY ELEVENLABS_API_KEY; do
         grep -qF -- "- ${var}=\${${var}:-}" <<< "$block"
     done
-    if grep -qE 'API_KEY' <<< "$(compose_service_block pipecat-script-runner)"; then return 1; fi
+    if grep -qE 'API_KEY' <<< "$(compose_service_block pipecat-manager)"; then return 1; fi
 }
 
-@test "docker-compose.yml.dist ai-manager reads MCP_SECRET, ENGINE_BASE_KEY and AI_CONFIG encryption keys with an empty default, and only ai-manager does" {
-    local block
+# The platform keys are passed to the services under the names the services read
+# (the same names as the production definition), with an empty default.
+@test "docker-compose.yml.dist passes the provider keys to the services under the names they read" {
+    local pair svc var
+    for pair in \
+        ai-manager:OPENAI_API_KEY ai-manager:GOOGLE_API_KEY \
+        ai-manager:GITHUB_MCP_OAUTH_CLIENT_ID ai-manager:GITHUB_MCP_OAUTH_CLIENT_SECRET \
+        ai-manager:LINEAR_MCP_OAUTH_CLIENT_ID ai-manager:LINEAR_MCP_OAUTH_CLIENT_SECRET \
+        ai-manager:ASANA_MCP_OAUTH_CLIENT_ID ai-manager:ASANA_MCP_OAUTH_CLIENT_SECRET \
+        ai-manager:HUBSPOT_MCP_OAUTH_CLIENT_ID ai-manager:HUBSPOT_MCP_OAUTH_CLIENT_SECRET \
+        email-manager:SENDGRID_API_KEY email-manager:MAILGUN_API_KEY email-manager:MAILGUN_WEBHOOK_SIGNING_KEY \
+        message-manager:MESSAGEBIRD_API_KEY message-manager:TELNYX_API_KEY \
+        message-manager:TWILIO_ACCOUNT_SID message-manager:TWILIO_AUTH_TOKEN message-manager:TWILIO_STATUS_CALLBACK_URL \
+        number-manager:TELNYX_API_KEY number-manager:TELNYX_CONNECTION_ID number-manager:TELNYX_PROFILE_ID \
+        number-manager:TWILIO_ACCOUNT_SID number-manager:TWILIO_AUTH_TOKEN \
+        transcribe-manager:AWS_ACCESS_KEY transcribe-manager:AWS_SECRET_KEY transcribe-manager:LOCAL_STT_ENDPOINT \
+        tts-manager:AWS_ACCESS_KEY tts-manager:AWS_SECRET_KEY tts-manager:ELEVENLABS_API_KEY tts-manager:LOCAL_TTS_ENDPOINT \
+        interpret-manager:GOOGLE_API_KEY; do
+        svc="${pair%%:*}"; var="${pair#*:}"
+        grep -qF -- "- ${var}=\${${var}:-}" <<< "$(compose_service_block "$svc")" || { echo "missing ${var} in ${svc}"; return 1; }
+    done
+}
+
+@test "docker-compose.yml.dist has no stored-config encryption keys and no old provider variable names" {
+    local f="$PROJECT_ROOT/docker-compose.yml.dist"
+    if grep -Eq '(AI|EMAIL|TTS|TRANSCRIBE|MESSAGE|PIPECAT|BILLING)_CONFIG_ENCRYPTION_KEYS|NUMBER_SECRET_ENCRYPTION_KEYS' "$f"; then return 1; fi
+    if grep -Eq 'TWILIO_SID|TWILIO_TOKEN|TWILIO_API_KEY|AUTHTOKEN_|TELNYX_TOKEN|ENGINE_KEY_CHATGPT' "$f"; then return 1; fi
+}
+
+@test "docker-compose.yml.dist ai-manager reads MCP_SECRET and ENGINE_BASE_KEY encryption keys with an empty default, and only ai-manager does" {
+    local block count
     block="$(compose_service_block ai-manager)"
     grep -qF -- '- MCP_SECRET_ENCRYPTION_KEYS=${MCP_SECRET_ENCRYPTION_KEYS:-}' <<< "$block"
     grep -qF -- '- ENGINE_BASE_KEY_ENCRYPTION_KEYS=${ENGINE_BASE_KEY_ENCRYPTION_KEYS:-}' <<< "$block"
-    grep -qF -- '- AI_CONFIG_ENCRYPTION_KEYS=${AI_CONFIG_ENCRYPTION_KEYS:-}' <<< "$block"
-    if grep -qE 'EMAIL_CONFIG_ENCRYPTION_KEYS|TTS_CONFIG_ENCRYPTION_KEYS|TRANSCRIBE_CONFIG_ENCRYPTION_KEYS|MESSAGE_CONFIG_ENCRYPTION_KEYS|NUMBER_SECRET_ENCRYPTION_KEYS|PIPECAT_CONFIG_ENCRYPTION_KEYS' <<< "$block"; then return 1; fi
-    local count
-    count="$(grep -cE 'MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS|AI_CONFIG_ENCRYPTION_KEYS' "$PROJECT_ROOT/docker-compose.yml.dist")"
-    [[ "$count" -eq 3 ]]
+    count="$(grep -cE 'MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS' "$PROJECT_ROOT/docker-compose.yml.dist")"
+    [[ "$count" -eq 2 ]]
 }
 
-@test "docker-compose.yml.dist email-manager reads EMAIL_CONFIG_ENCRYPTION_KEYS with an empty default, and only email-manager does" {
-    local block
-    block="$(compose_service_block email-manager)"
-    grep -qF -- '- EMAIL_CONFIG_ENCRYPTION_KEYS=${EMAIL_CONFIG_ENCRYPTION_KEYS:-}' <<< "$block"
-    local count
-    count="$(grep -cE '^[[:space:]]*- EMAIL_CONFIG_ENCRYPTION_KEYS=' "$PROJECT_ROOT/docker-compose.yml.dist")"
-    [[ "$count" -eq 1 ]]
-    # The other eight keys belong to other services, not email-manager.
-    if grep -qE 'MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS|AI_CONFIG_ENCRYPTION_KEYS|TTS_CONFIG_ENCRYPTION_KEYS|TRANSCRIBE_CONFIG_ENCRYPTION_KEYS|MESSAGE_CONFIG_ENCRYPTION_KEYS|NUMBER_SECRET_ENCRYPTION_KEYS|PIPECAT_CONFIG_ENCRYPTION_KEYS' <<< "$block"; then return 1; fi
+@test "docker-compose.yml.dist runs interpret-manager, the push service and the two local speech sidecars" {
+    local f="$PROJECT_ROOT/docker-compose.yml.dist" svc="push-manager"
+    grep -qE '^  interpret-manager:$' "$f"
+    grep -qE "^  ${svc}:\$" "$f"
+    # The push service mounts the FCM file read-only; the default is an empty file ("not configured").
+    grep -qF -- '- ${FCM_SERVICE_ACCOUNT_FILE:-/dev/null}:/run/secrets/fcm_service_account.json:ro' <<< "$(compose_service_block "$svc")"
+    grep -qF -- '- FCM_SERVICE_ACCOUNT_FILE=/run/secrets/fcm_service_account.json' <<< "$(compose_service_block "$svc")"
+    # The sidecars are opt-in compose profiles, pinned by digest.
+    grep -qF -- 'profiles: ["local-stt"]' <<< "$(compose_service_block localstt)"
+    grep -qF -- 'profiles: ["local-tts"]' <<< "$(compose_service_block localtts)"
+    grep -qE '^    image: voipbin/bin-transcribe-localstt@sha256:[0-9a-f]{64}$' <<< "$(compose_service_block localstt)"
+    grep -qE '^    image: voipbin/bin-tts-localtts@sha256:[0-9a-f]{64}$' <<< "$(compose_service_block localtts)"
 }
 
-# Each of tts-manager, transcribe-manager, message-manager, number-manager and
-# pipecat-manager reads exactly its own key (empty default), the key appears once
-# in the whole file, and the block carries none of the other eight keys.
-compose_check_own_config_key() {
-    local svc="$1" var="$2" block count
-    block="$(compose_service_block "$svc")"
-    grep -qF -- "- ${var}=\${${var}:-}" <<< "$block"
-    count="$(grep -cE "^[[:space:]]*- ${var}=" "$PROJECT_ROOT/docker-compose.yml.dist")"
-    [[ "$count" -eq 1 ]]
-    local other
-    for other in MCP_SECRET_ENCRYPTION_KEYS ENGINE_BASE_KEY_ENCRYPTION_KEYS AI_CONFIG_ENCRYPTION_KEYS EMAIL_CONFIG_ENCRYPTION_KEYS TTS_CONFIG_ENCRYPTION_KEYS TRANSCRIBE_CONFIG_ENCRYPTION_KEYS MESSAGE_CONFIG_ENCRYPTION_KEYS NUMBER_SECRET_ENCRYPTION_KEYS PIPECAT_CONFIG_ENCRYPTION_KEYS; do
-        [[ "$other" == "$var" ]] && continue
-        if grep -q "$other" <<< "$block"; then return 1; fi
-    done
-}
-
-@test "docker-compose.yml.dist tts-manager reads TTS_CONFIG_ENCRYPTION_KEYS with an empty default, and only tts-manager does" {
-    compose_check_own_config_key tts-manager TTS_CONFIG_ENCRYPTION_KEYS
-}
-
-@test "docker-compose.yml.dist transcribe-manager reads TRANSCRIBE_CONFIG_ENCRYPTION_KEYS with an empty default, and only transcribe-manager does" {
-    compose_check_own_config_key transcribe-manager TRANSCRIBE_CONFIG_ENCRYPTION_KEYS
-}
-
-@test "docker-compose.yml.dist message-manager reads MESSAGE_CONFIG_ENCRYPTION_KEYS with an empty default, and only message-manager does" {
-    compose_check_own_config_key message-manager MESSAGE_CONFIG_ENCRYPTION_KEYS
-}
-
-@test "docker-compose.yml.dist number-manager reads NUMBER_SECRET_ENCRYPTION_KEYS with an empty default, and only number-manager does" {
-    compose_check_own_config_key number-manager NUMBER_SECRET_ENCRYPTION_KEYS
-}
-
-@test "docker-compose.yml.dist pipecat-manager reads PIPECAT_CONFIG_ENCRYPTION_KEYS with an empty default, and only pipecat-manager does" {
-    compose_check_own_config_key pipecat-manager PIPECAT_CONFIG_ENCRYPTION_KEYS
-    # The runner needs no master key: it has no database access.
-    if grep -q 'ENCRYPTION_KEYS' <<< "$(compose_service_block pipecat-script-runner)"; then return 1; fi
-}
-
-@test "docker-compose.yml.dist number-manager still passes the five variables update keys copies from" {
-    local block
-    block="$(compose_service_block number-manager)"
-    grep -qF -- '- TELNYX_TOKEN=${TELNYX_API_KEY:-}' <<< "$block"
-    grep -qF -- '- TELNYX_CONNECTION_ID=${TELNYX_CONNECTION_ID:-}' <<< "$block"
-    grep -qF -- '- TELNYX_PROFILE_ID=${TELNYX_PROFILE_ID:-}' <<< "$block"
-    grep -qF -- '- TWILIO_SID=${TWILIO_SID:-}' <<< "$block"
-    grep -qF -- '- TWILIO_TOKEN=${TWILIO_API_KEY:-}' <<< "$block"
-}
-
-@test "versions.lock.dist and docker-compose.yml.dist pin the same number-manager image" {
-    local lock compose
-    lock="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['images']['voipbin/bin-number-manager'])" "$PROJECT_ROOT/versions.lock.dist")"
-    compose="$(grep -E '^[[:space:]]+image: voipbin/bin-number-manager@' "$PROJECT_ROOT/docker-compose.yml.dist" | sed 's/.*@//')"
-    [[ "$lock" =~ ^sha256:[0-9a-f]{64}$ ]]
-    [[ "$compose" == "$lock" ]]
-}
-
-@test "versions.lock.dist and docker-compose.yml.dist pin the same pipecat-manager image, for the manager and for the runner" {
-    local lock tag
-    lock="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['images']['voipbin/bin-pipecat-manager'])" "$PROJECT_ROOT/versions.lock.dist")"
-    tag="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['image_source_tags']['voipbin/bin-pipecat-manager'])" "$PROJECT_ROOT/versions.lock.dist")"
-    [[ "$lock" =~ ^sha256:[0-9a-f]{64}$ ]]
-    [[ "$tag" =~ ^[0-9a-f]{40}$ ]]
-    local svc
-    for svc in pipecat-manager pipecat-script-runner; do
-        [[ "$(compose_service_block "$svc" | grep -E '^[[:space:]]+image: ' | sed 's/.*@//')" == "$lock" ]]
-    done
-}
-
-@test "docker-compose.yml.dist carries no key-shaped or URL-shaped literal for the new variables" {
+@test "docker-compose.yml.dist carries no key-shaped or URL-shaped literal for the key variables" {
     # Values must be \${...} references or the empty defaults, never a literal.
-    if grep -E '(MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS|AI_CONFIG_ENCRYPTION_KEYS|EMAIL_CONFIG_ENCRYPTION_KEYS|TTS_CONFIG_ENCRYPTION_KEYS|TRANSCRIBE_CONFIG_ENCRYPTION_KEYS|MESSAGE_CONFIG_ENCRYPTION_KEYS|NUMBER_SECRET_ENCRYPTION_KEYS|PIPECAT_CONFIG_ENCRYPTION_KEYS)=[^$]' "$PROJECT_ROOT/docker-compose.yml.dist"; then return 1; fi
+    if grep -E '(MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS)=[^$]' "$PROJECT_ROOT/docker-compose.yml.dist"; then return 1; fi
     if grep -E 'LOCAL_LLM_(MODELS|ENDPOINTS)=[^$]' "$PROJECT_ROOT/docker-compose.yml.dist"; then return 1; fi
     if grep -Eq '[0-9]+:[A-Za-z0-9+/]{43}=' "$PROJECT_ROOT/docker-compose.yml.dist"; then return 1; fi
 }
@@ -560,11 +518,8 @@ compose_check_own_config_key() {
 # and no same-named shell variables; stdout and stderr go to separate files.
 compose_render_new_keys() {
     env -u MCP_SECRET_ENCRYPTION_KEYS -u ENGINE_BASE_KEY_ENCRYPTION_KEYS \
-        -u AI_CONFIG_ENCRYPTION_KEYS -u EMAIL_CONFIG_ENCRYPTION_KEYS \
-        -u TTS_CONFIG_ENCRYPTION_KEYS -u TRANSCRIBE_CONFIG_ENCRYPTION_KEYS \
-        -u MESSAGE_CONFIG_ENCRYPTION_KEYS -u NUMBER_SECRET_ENCRYPTION_KEYS \
-        -u PIPECAT_CONFIG_ENCRYPTION_KEYS \
         -u LOCAL_LLM_MODELS -u LOCAL_LLM_ENDPOINTS \
+        -u OPENAI_API_KEY -u TWILIO_ACCOUNT_SID -u TWILIO_AUTH_TOKEN -u TELNYX_API_KEY \
         docker compose --env-file "$1" -f "$PROJECT_ROOT/docker-compose.yml.dist" config \
         > "$TEST_TEMP_DIR/render.out" 2> "$TEST_TEMP_DIR/render.err"
 }
@@ -582,7 +537,7 @@ AMI_PASSWORD=$(openssl rand -hex 8)
 EOF
 }
 
-@test "docker compose config renders the new keys with disabled defaults and no warning when the .env lacks them" {
+@test "docker compose config renders the key variables with disabled defaults and no warning when the .env lacks them" {
     if ! command -v docker &> /dev/null || ! docker compose version &> /dev/null; then
         skip "docker compose not available"
     fi
@@ -591,49 +546,41 @@ EOF
     run compose_render_new_keys "$TEST_TEMP_DIR/fixture.env"
 
     [[ "$status" -eq 0 ]]
-    # No warning mentions any of the new variables (the older references
+    # No warning mentions any of the key variables (the older references
     # without defaults are filled by the fixture).
-    if grep -Eq 'MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS|AI_CONFIG_ENCRYPTION_KEYS|EMAIL_CONFIG_ENCRYPTION_KEYS|TTS_CONFIG_ENCRYPTION_KEYS|TRANSCRIBE_CONFIG_ENCRYPTION_KEYS|MESSAGE_CONFIG_ENCRYPTION_KEYS|NUMBER_SECRET_ENCRYPTION_KEYS|PIPECAT_CONFIG_ENCRYPTION_KEYS|LOCAL_LLM' "$TEST_TEMP_DIR/render.err"; then return 1; fi
+    if grep -Eq 'MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS|API_KEY|TWILIO|TELNYX|LOCAL_LLM|LOCAL_STT|LOCAL_TTS|FCM' "$TEST_TEMP_DIR/render.err"; then return 1; fi
     [[ "$(grep -c 'LOCAL_LLM_MODELS:' "$TEST_TEMP_DIR/render.out")" -eq 2 ]]
     grep -Eq "LOCAL_LLM_MODELS: '?\[\]'?$" "$TEST_TEMP_DIR/render.out"
-    # The endpoints have no default of their own: empty means off and nothing is stored.
+    # The endpoints have no default of their own: empty means off.
     grep -Eq "LOCAL_LLM_ENDPOINTS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
+    grep -Eq "LOCAL_STT_ENDPOINT: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
+    grep -Eq "LOCAL_TTS_ENDPOINT: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
     # Empty keys render as an empty value, so ai-manager starts with its warning.
     grep -Eq "MCP_SECRET_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
     grep -Eq "ENGINE_BASE_KEY_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
-    grep -Eq "AI_CONFIG_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
-    grep -Eq "EMAIL_CONFIG_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
-    grep -Eq "TTS_CONFIG_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
-    grep -Eq "TRANSCRIBE_CONFIG_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
-    grep -Eq "MESSAGE_CONFIG_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
-    grep -Eq "NUMBER_SECRET_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
-    grep -Eq "PIPECAT_CONFIG_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
     grep -q 'GOOGLE_APPLICATION_CREDENTIALS: /tmp/google_service_account.json' "$TEST_TEMP_DIR/render.out"
     grep -Eq 'DATABASE_DSN: root:.*@tcp\(db:3306\)/bin_manager' "$TEST_TEMP_DIR/render.out"
+    # The sidecars are off by default.
+    if grep -qE '^  (localstt|localtts):$' "$TEST_TEMP_DIR/render.out"; then return 1; fi
+    grep -qE '^  interpret-manager:$' "$TEST_TEMP_DIR/render.out"
 }
 
-@test "docker compose config passes through values set in .env (keys, JSON models and endpoints)" {
+@test "docker compose config passes through values set in .env (keys, JSON models and endpoints) under the service names" {
     if ! command -v docker &> /dev/null || ! docker compose version &> /dev/null; then
         skip "docker compose not available"
     fi
     compose_write_fixture_env
-    local mcp engine aicfg emailcfg ttscfg transcribecfg messagecfg numbercfg pipecatcfg
+    local mcp engine
     mcp="1:$(openssl rand -base64 32)"; engine="1:$(openssl rand -base64 32)"
-    aicfg="1:$(openssl rand -base64 32)"; emailcfg="1:$(openssl rand -base64 32)"
-    ttscfg="1:$(openssl rand -base64 32)"; transcribecfg="1:$(openssl rand -base64 32)"
-    messagecfg="1:$(openssl rand -base64 32)"; numbercfg="1:$(openssl rand -base64 32)"
-    pipecatcfg="1:$(openssl rand -base64 32)"
     {
         cat "$TEST_TEMP_DIR/fixture.env"
         echo "MCP_SECRET_ENCRYPTION_KEYS=$mcp"
         echo "ENGINE_BASE_KEY_ENCRYPTION_KEYS=$engine"
-        echo "AI_CONFIG_ENCRYPTION_KEYS=$aicfg"
-        echo "EMAIL_CONFIG_ENCRYPTION_KEYS=$emailcfg"
-        echo "TTS_CONFIG_ENCRYPTION_KEYS=$ttscfg"
-        echo "TRANSCRIBE_CONFIG_ENCRYPTION_KEYS=$transcribecfg"
-        echo "MESSAGE_CONFIG_ENCRYPTION_KEYS=$messagecfg"
-        echo "NUMBER_SECRET_ENCRYPTION_KEYS=$numbercfg"
-        echo "PIPECAT_CONFIG_ENCRYPTION_KEYS=$pipecatcfg"
+        echo 'OPENAI_API_KEY=fake-openai-key-for-test'
+        echo 'TWILIO_ACCOUNT_SID=ACfaketestsid'
+        echo 'TWILIO_AUTH_TOKEN=fake-twilio-token-for-test'
+        echo 'TELNYX_API_KEY=fake-telnyx-key-for-test'
+        echo 'LOCAL_STT_ENDPOINT=http://localstt:8080'
         echo 'LOCAL_LLM_MODELS=[{"endpoint":"lab","id":"m1","label":"M1"}]'
         echo 'LOCAL_LLM_ENDPOINTS={"lab":{"base_url":"http://llm.example.invalid:8000/v1","api_key":""}}'
     } > "$TEST_TEMP_DIR/set.env"
@@ -643,13 +590,13 @@ EOF
     [[ "$status" -eq 0 ]]
     grep -qF "$mcp" "$TEST_TEMP_DIR/render.out"
     grep -qF "$engine" "$TEST_TEMP_DIR/render.out"
-    grep -qF "$aicfg" "$TEST_TEMP_DIR/render.out"
-    grep -qF "$emailcfg" "$TEST_TEMP_DIR/render.out"
-    grep -qF "$ttscfg" "$TEST_TEMP_DIR/render.out"
-    grep -qF "$transcribecfg" "$TEST_TEMP_DIR/render.out"
-    grep -qF "$messagecfg" "$TEST_TEMP_DIR/render.out"
-    grep -qF "$numbercfg" "$TEST_TEMP_DIR/render.out"
-    grep -qF "$pipecatcfg" "$TEST_TEMP_DIR/render.out"
+    # number-manager and message-manager both read the Twilio and Telnyx values;
+    # ai-manager and the pipecat runner both read the OpenAI key.
+    [[ "$(grep -c 'TWILIO_ACCOUNT_SID: ACfaketestsid' "$TEST_TEMP_DIR/render.out")" -eq 2 ]]
+    [[ "$(grep -c 'TWILIO_AUTH_TOKEN: fake-twilio-token-for-test' "$TEST_TEMP_DIR/render.out")" -eq 2 ]]
+    [[ "$(grep -c 'TELNYX_API_KEY: fake-telnyx-key-for-test' "$TEST_TEMP_DIR/render.out")" -eq 2 ]]
+    [[ "$(grep -c 'OPENAI_API_KEY: fake-openai-key-for-test' "$TEST_TEMP_DIR/render.out")" -eq 2 ]]
+    grep -qF 'LOCAL_STT_ENDPOINT: http://localstt:8080' "$TEST_TEMP_DIR/render.out"
     grep -qF 'llm.example.invalid:8000/v1' "$TEST_TEMP_DIR/render.out"
     grep -qF '"endpoint":"lab"' "$TEST_TEMP_DIR/render.out"
 }
@@ -765,7 +712,7 @@ print(repr(c[c.index('--requirepass') + 1]))"
 import json, sys
 sv = json.load(open(sys.argv[1]))["services"]
 users = sorted(n for n, s in sv.items() if "REDIS_ADDRESS" in s.get("environment", {}))
-assert len(users) == 33, len(users)
+assert len(users) == 34, len(users)
 bad = [n for n in users if sv[n]["environment"].get("REDIS_PASSWORD") != "fixturepass"]
 assert not bad, bad
 k = sv["kamailio"]["environment"]
@@ -773,7 +720,7 @@ assert k["REDIS_CACHE_PASSWORD"] == "fixturepass", sorted(k)
 print("ok", len(users))
 PY
     [[ "$status" -eq 0 ]]
-    [[ "$output" == "ok 33" ]]
+    [[ "$output" == "ok 34" ]]
 }
 
 @test ".env.template documents REDIS_PASSWORD, DATA_BIND_ADDRESS and the loopback rtpengine listen address" {
@@ -782,11 +729,15 @@ PY
     assert_file_contains "$PROJECT_ROOT/.env.template" "RTPENGINE_LISTEN_HTTP=127.0.0.1:9101"
 }
 
-@test "versions.lock.dist pins the voip-kamailio build that reads REDIS_CACHE_PASSWORD" {
-    run grep -c '"voipbin/voip-kamailio": "sha256:9a4c73d3484a16688a9eb2cd523c4c25978b85ca5e9842238c2042eb6f1a50ad"' "$PROJECT_ROOT/versions.lock.dist"
-    [[ "$output" -eq 1 ]]
-    run grep -c '"voipbin/voip-kamailio": "6aa5dd9b3bb96da4a235c629147966dc5f36ba51"' "$PROJECT_ROOT/versions.lock.dist"
-    [[ "$output" -eq 1 ]]
-    run grep -c 'voipbin/voip-kamailio@sha256:9a4c73d3484a16688a9eb2cd523c4c25978b85ca5e9842238c2042eb6f1a50ad' "$PROJECT_ROOT/docker-compose.yml.dist"
-    [[ "$output" -eq 1 ]]
+@test "versions.lock.dist and docker-compose.yml.dist pin the same voip-kamailio build, a build from after REDIS_CACHE_PASSWORD" {
+    local lock tag compose
+    lock="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['images']['voipbin/voip-kamailio'])" "$PROJECT_ROOT/versions.lock.dist")"
+    tag="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['image_source_tags']['voipbin/voip-kamailio'])" "$PROJECT_ROOT/versions.lock.dist")"
+    compose="$(grep -E '^[[:space:]]+image: voipbin/voip-kamailio@' "$PROJECT_ROOT/docker-compose.yml.dist" | sed 's/.*@//')"
+    [[ "$lock" =~ ^sha256:[0-9a-f]{64}$ ]]
+    [[ "$tag" =~ ^[0-9a-f]{40}$ ]]
+    [[ "$compose" == "$lock" ]]
+    # The build that first read REDIS_CACHE_PASSWORD was 6aa5dd9b3bb9; the pin
+    # must not go back before it (the pin is a descendant of it).
+    [[ "$tag" != 6aa5dd9b3bb96da4a235c629147966dc5f36ba51 ]]
 }

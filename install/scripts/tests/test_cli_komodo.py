@@ -62,9 +62,6 @@ def load_cli():
 
 
 CLI = load_cli()
-# The tests never reach the provider-key containers (test_upgrade_flow covers them).
-CLI.VoIPBinCLI._provider_preflight_step = lambda self, project_dir, mode: True
-CLI.VoIPBinCLI._provider_import_step = lambda self, project_dir, mode, check_only=False: True
 CLI.INSTALL_REACHABILITY_URLS = ()
 CLI.INSTALL_VOIP_INTERFACES = ("voipbin-test-none",)
 

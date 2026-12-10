@@ -801,50 +801,29 @@ echo "VOIPBIN_ADMIN: status=ok customer_id=c1 agent_id=a1"''')
     return calls
 
 
-def test_install_provider_keys_step(cli_module, tmp_dir, stub_bin, log_path):
-    """After the verification (step 6) and before the admin account (step 7) the
-    install stores the provider keys of .env in the services' stored configs. A failure stops
-    the install at step 6 with the resume command and creates no admin account."""
+def test_install_has_no_provider_key_step(cli_module, tmp_dir, stub_bin, log_path):
+    """The services read their provider keys from the environment, so the install goes from
+    the verification (step 6) straight to the admin account (step 7): nothing is stored."""
     cls = cli_module.VoIPBinCLI
-    orig = (cls._install_wait_and_verify, cls._provider_preflight_step, cls._provider_import_step,
-            cli_module.INSTALL_REACHABILITY_URLS)
+    orig = (cls._install_wait_and_verify, cli_module.INSTALL_REACHABILITY_URLS)
     cli_module.INSTALL_REACHABILITY_URLS = ()
     cls._install_wait_and_verify = lambda self, d: (True, "3 containers", [], [])
     try:
-        for label, import_ok, pre_ok in (("ok", True, True), ("import fails", False, True), ("preflight fails", True, False)):
-            project_dir = fresh_project(tmp_dir, "p_keys_" + label.replace(" ", "_"))
-            install_docker_stub(stub_bin, log_path)
-            calls = write_install_stubs(project_dir, tmp_dir)
-
-            def pre(self, project_dir, mode, _calls=calls, _ok=pre_ok):
-                with open(_calls, "a") as f:
-                    f.write(f"keys-preflight {mode}\n")
-                return _ok
-
-            def imp(self, project_dir, mode, check_only=False, _calls=calls, _ok=import_ok):
-                with open(_calls, "a") as f:
-                    f.write(f"keys-import {mode}\n")
-                return _ok
-
-            cls._provider_preflight_step, cls._provider_import_step = pre, imp
-            rc, out = run_main(cli_module, ["install", "--yes", "--admin-email", "admin@example.com",
-                                            "--mode", "internal"], stdin_text="")
-            with open(calls) as f:
-                seq = [l.strip() for l in f.read().splitlines()]
-            if label == "ok":
-                assert rc == 0, (rc, out)
-                assert seq[:7] == ["doctor", "init --yes --mode internal", "komodo-setup", "setup-host", "start",
-                                   "keys-preflight install", "keys-import install"] and seq[7].startswith("create-admin"), seq
-            else:
-                line = last_line(out)
-                assert rc == 1 and line.startswith("VOIPBIN_INSTALL: status=error step=6") and "provider keys" in line, (rc, line)
-                assert "sudo ./voipbin install --resume" in line, line
-                assert not any(x.startswith("create-admin") for x in seq), seq
-                assert not os.path.exists(os.path.join(project_dir, ".voipbin-installed"))
+        project_dir = fresh_project(tmp_dir, "p_nokeys")
+        install_docker_stub(stub_bin, log_path)
+        calls = write_install_stubs(project_dir, tmp_dir)
+        rc, out = run_main(cli_module, ["install", "--yes", "--admin-email", "admin@example.com",
+                                        "--mode", "internal"], stdin_text="")
+        with open(calls) as f:
+            seq = [l.strip() for l in f.read().splitlines()]
+        assert rc == 0, (rc, out)
+        assert seq[:5] == ["doctor", "init --yes --mode internal", "komodo-setup", "setup-host", "start"] \
+            and seq[5].startswith("create-admin"), seq
+        assert not any("keys" in x for x in seq), seq
+        assert "update keys" not in out, out
     finally:
-        (cls._install_wait_and_verify, cls._provider_preflight_step, cls._provider_import_step,
-         cli_module.INSTALL_REACHABILITY_URLS) = orig
-    print("ok test_install_provider_keys_step")
+        (cls._install_wait_and_verify, cli_module.INSTALL_REACHABILITY_URLS) = orig
+    print("ok test_install_has_no_provider_key_step")
 
 
 def test_install_entry_guards(cli_module, tmp_dir, stub_bin, log_path):
@@ -1531,37 +1510,28 @@ if [[ "$1 $2" == "compose ps" ]]; then printf "voipbin-db\\tUp 5 minutes\\nvoipb
     print("ok test_status_never_prints_service_passwords")
 
 
-def test_status_number_manager_rows(cli_module, tmp_dir, stub_bin, log_path):
-    """The Telnyx (numbers) and Twilio rows read the stored state of number-manager."""
-    cli, project_dir = make_cli(tmp_dir, INTERNAL_ENV + ["TELNYX_API_KEY=fake-telnyx", "TELNYX_CONNECTION_ID=fake-conn",
-                                                         "TWILIO_SID=ACfake", "TWILIO_API_KEY=fake-twilio"], cli_module)
+def test_status_provider_rows(cli_module, tmp_dir, stub_bin, log_path):
+    """`status` shows one row per optional provider key: set when every variable of the row
+    has a value in .env, empty otherwise. A pair with one value is empty. Values never print."""
+    cli, project_dir = make_cli(tmp_dir, INTERNAL_ENV + ["TELNYX_API_KEY=fake-telnyx", "TWILIO_ACCOUNT_SID=ACfake",
+                                                         "AWS_ACCESS_KEY=fake-aws-id", "AWS_SECRET_KEY=fake-aws-secret"], cli_module)
     set_docker_stub(stub_bin, log_path, '''
 if [[ "$1 $2" == "compose ps" ]]; then printf "voipbin-db\\tUp 5 minutes\\n"; exit 0; fi
 ''')
-    real = cli_module.VoIPBinCLI._provider_stored
     prev = os.getcwd()
     os.chdir(project_dir)
     try:
-        # asked: number-manager answers with nothing stored -> pending / incomplete
-        cli_module.VoIPBinCLI._provider_stored = lambda self, pd: (set(), set())
         out = capture(cli.cmd_status, [])
-        assert re.search(r"TELNYX_CONNECTION_ID \(numbers\)\s+\S*pending", out), out
-        assert re.search(r"TWILIO_SID \+ TWILIO_API_KEY\s+\S*incomplete", out), out
-        # stored telnyx -> set
-        cli_module.VoIPBinCLI._provider_stored = lambda self, pd: ({(cli_module.NUMBER_SVC, "telnyx")}, set())
-        out = capture(cli.cmd_status, [])
-        assert re.search(r"TELNYX_CONNECTION_ID \(numbers\)\s+\S*set", out), out
-        # not asked (database down): telnyx falls back to .env, twilio is never shown as set
-        cli_module.VoIPBinCLI._provider_stored = lambda self, pd: (set(), {cli_module.NUMBER_SVC})
-        out = capture(cli.cmd_status, [])
-        assert re.search(r"TELNYX_CONNECTION_ID \(numbers\)\s+\S*set", out), out
-        assert re.search(r"TWILIO_SID \+ TWILIO_API_KEY\s+\S*empty", out), out
     finally:
-        cli_module.VoIPBinCLI._provider_stored = real
         os.chdir(prev)
         reset_docker_stub(stub_bin, log_path)
-    assert "fake-telnyx" not in out and "fake-twilio" not in out and "fake-conn" not in out, out
-    print("ok test_status_number_manager_rows")
+    assert re.search(r"TELNYX_API_KEY\s+\S*set", out), out
+    assert re.search(r"AWS_ACCESS_KEY \+ AWS_SECRET_KEY\s+\S*set", out), out
+    assert re.search(r"TWILIO_ACCOUNT_SID \+ TWILIO_AUTH_TOKEN\s+\S*empty", out), out
+    assert re.search(r"MESSAGEBIRD_API_KEY\s+\S*empty", out), out
+    assert "update keys" not in out and "pending" not in out, out
+    assert "fake-telnyx" not in out and "ACfake" not in out and "fake-aws" not in out, out
+    print("ok test_status_provider_rows")
 
 
 # ---------------------------------------------------------------------------
@@ -2548,14 +2518,6 @@ def main():
         cli_module = load_module("voipbin_cli", os.path.join(SCRIPTS_DIR, "voipbin-cli.py"))
         # never depend on this host's VoIP interfaces; tests that need one set ("lo",)
         cli_module.INSTALL_VOIP_INTERFACES = ("voipbin-test-none",)
-        # The provider key steps talk to `docker compose run` containers; no test of
-        # this file may reach them (the docker stub would log unexpected calls).
-        # test_upgrade_flow.py tests the real steps.
-        cli_module.VoIPBinCLI._provider_preflight_step = lambda self, project_dir, mode: True
-        cli_module.VoIPBinCLI._provider_import_step = lambda self, project_dir, mode, check_only=False: True
-        cli_module.VoIPBinCLI._provider_stored = lambda self, project_dir: (
-            set(), {r[0] for r in cli_module.PROVIDER_CONFIG_KEYS} | {cli_module.NUMBER_SVC})
-
         test_dns_external_gate(cli_module, tmp_dir, log_path)
         test_dns_internal_not_gated(cli_module, tmp_dir, log_path)
         test_certs_external_report(cli_module, tmp_dir, log_path)
@@ -2582,7 +2544,7 @@ def main():
         test_install_prepare_failure_paths(cli_module, tmp_dir, stub_bin, log_path)
         test_prepare_customer_command(cli_module, tmp_dir, stub_bin, log_path)
         test_install_marker_rules(cli_module, tmp_dir)
-        test_install_provider_keys_step(cli_module, tmp_dir, stub_bin, log_path)
+        test_install_has_no_provider_key_step(cli_module, tmp_dir, stub_bin, log_path)
         test_classify_install_containers(cli_module)
         test_install_verify_timeouts_and_ping(cli_module, tmp_dir)
         test_install_ownership(cli_module, tmp_dir)
@@ -2591,7 +2553,7 @@ def main():
         test_user_facing_text_has_no_sandbox_and_honors_no_color(cli_module, tmp_dir, log_path)
         test_help_and_version_need_no_root(cli_module, tmp_dir)
         test_status_never_prints_service_passwords(cli_module, tmp_dir, stub_bin, log_path)
-        test_status_number_manager_rows(cli_module, tmp_dir, stub_bin, log_path)
+        test_status_provider_rows(cli_module, tmp_dir, stub_bin, log_path)
         test_tui_wanted(cli_module)
         test_tui_clip_and_widths(cli_module)
         test_tui_render_header_notice_statusbar(cli_module)

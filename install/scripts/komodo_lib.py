@@ -94,10 +94,9 @@ ENV_HOST_ONLY = (
 # Container keys that init.sh always writes non-empty:
 # (keys init.sh writes into .env) & (compose "${KEY" references)
 #   - the five host-only keys - keys whose literal value in init.sh is empty.
-# 49 keys; the four certificate keys may be empty in external mode (see
+# 42 keys; the four certificate keys may be empty in external mode (see
 # required_vars_missing). A unit test pins this tuple to init.sh and compose.
 KOMODO_REQUIRED_VARS = (
-    "AI_CONFIG_ENCRYPTION_KEYS",
     "AMI_PASSWORD",
     "AMI_USERNAME",
     "API_PUBLIC_BASE_URL",
@@ -116,7 +115,6 @@ KOMODO_REQUIRED_VARS = (
     "DOMAIN_NAME_EXTENSION",
     "DOMAIN_NAME_TRUNK",
     "DOMAIN_SHORT_LABEL_ENABLED",
-    "EMAIL_CONFIG_ENCRYPTION_KEYS",
     "EMAIL_VERIFY_BASE_URL",
     "ENGINE_BASE_KEY_ENCRYPTION_KEYS",
     "GCP_BUCKET_NAME_MEDIA",
@@ -130,10 +128,7 @@ KOMODO_REQUIRED_VARS = (
     "KAMAILIO_EXTERNAL_IP",
     "KAMAILIO_PROBE_TOKEN",
     "MCP_SECRET_ENCRYPTION_KEYS",
-    "MESSAGE_CONFIG_ENCRYPTION_KEYS",
     "MYSQL_ROOT_PASSWORD",
-    "NUMBER_SECRET_ENCRYPTION_KEYS",
-    "PIPECAT_CONFIG_ENCRYPTION_KEYS",
     "POSTGRES_PASSWORD",
     "RABBITMQ_DEFAULT_PASS",
     "RABBITMQ_DEFAULT_USER",
@@ -143,8 +138,6 @@ KOMODO_REQUIRED_VARS = (
     "REGISTRAR_URL",
     "RTPENGINE_EXTERNAL_IP",
     "SQUARE_BIND_ADDR",
-    "TRANSCRIBE_CONFIG_ENCRYPTION_KEYS",
-    "TTS_CONFIG_ENCRYPTION_KEYS",
     "WEBSOCKET_URL",
 )
 

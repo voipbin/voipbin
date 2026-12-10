@@ -768,13 +768,13 @@ gate_status_except_missing() {
     done
 }
 
-@test "gate: service-owned, all 26 applied and the backup schedule listed => complete after two polls" {
+@test "gate: service-owned, all 28 applied and the backup schedule listed => complete after two polls" {
     load_start_functions
     gate_fake_env
 
     wait_for_service_schema voipbin-db > "$TEST_TEMP_DIR/out.txt"
 
-    grep -q '^SCHEMA_GATE waiting done=26/26 missing=$' "$TEST_TEMP_DIR/out.txt"
+    grep -q '^SCHEMA_GATE waiting done=28/28 missing=$' "$TEST_TEMP_DIR/out.txt"
     grep -q '^SCHEMA_GATE complete elapsed=10$' "$TEST_TEMP_DIR/out.txt"
     [[ "$SLEEPS" -eq 1 ]]
     [[ "$(gate_polls)" -eq 2 ]]
@@ -791,8 +791,8 @@ gate_status_except_missing() {
 
     wait_for_service_schema voipbin-db > "$TEST_TEMP_DIR/out.txt"
 
-    grep -q '^SCHEMA_GATE waiting done=25/26 missing=tag-manager$' "$TEST_TEMP_DIR/out.txt"
-    grep -q '^SCHEMA_GATE waiting done=26/26 missing=$' "$TEST_TEMP_DIR/out.txt"
+    grep -q '^SCHEMA_GATE waiting done=27/28 missing=tag-manager$' "$TEST_TEMP_DIR/out.txt"
+    grep -q '^SCHEMA_GATE waiting done=28/28 missing=$' "$TEST_TEMP_DIR/out.txt"
     grep -q '^SCHEMA_GATE complete elapsed=20$' "$TEST_TEMP_DIR/out.txt"
     [[ "$(gate_polls)" -eq 3 ]]
 }
@@ -807,7 +807,7 @@ gate_status_except_missing() {
     gate_run voipbin-db
 
     [[ "$status" -eq 0 ]]
-    [[ "$output" == *"SCHEMA_GATE waiting done=24/26 missing=billing-manager,tag-manager"* ]]
+    [[ "$output" == *"SCHEMA_GATE waiting done=26/28 missing=billing-manager,tag-manager"* ]]
     [[ "$output" == *"SCHEMA_GATE incomplete elapsed=30 services=billing-manager,tag-manager"* ]]
 }
 
@@ -831,7 +831,7 @@ gate_status_except_missing() {
 
     gate_run voipbin-db
 
-    [[ "$output" == *"done=22/26 missing=agent-manager,ai-manager,billing-manager,call-manager"* ]]
+    [[ "$output" == *"done=24/28 missing=agent-manager,ai-manager,billing-manager,call-manager"* ]]
 }
 
 @test "gate: all applied but the database-backup schedule not listed keeps waiting and says so" {
@@ -842,7 +842,7 @@ gate_status_except_missing() {
 
     gate_run voipbin-db
 
-    [[ "$output" == *"SCHEMA_GATE waiting done=26/26 missing= schedule=pending"* ]]
+    [[ "$output" == *"SCHEMA_GATE waiting done=28/28 missing= schedule=pending"* ]]
     [[ "$output" == *"SCHEMA_GATE incomplete elapsed=20"* ]]
 }
 
@@ -1159,8 +1159,8 @@ tables = [e.split(':', 1)[0] for e in entries]
 errors = []
 if listed != expected:
     errors.append(f"service mismatch: only in compose={sorted(expected-listed)} only in list={sorted(listed-expected)}")
-if len(entries) != 26 or len(set(tables)) != 26:
-    errors.append(f"expected 26 unique tables, got {len(entries)}/{len(set(tables))}")
+if len(entries) != 28 or len(set(tables)) != 28:
+    errors.append(f"expected 28 unique tables, got {len(entries)}/{len(set(tables))}")
 for e in entries:
     t, s = e.split(':', 1)
     if t != s[:-len('-manager')] + '_schema_migrations':
