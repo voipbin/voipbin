@@ -99,7 +99,7 @@ The [guided install](install/README.md#guided-install-sudo-voipbin-install) runs
 </details>
 
 <details>
-<summary><b>Install step by step with the scripts (one sudo command)</b></summary>
+<summary><b>Install step by step with the scripts (one sudo command for the install)</b></summary>
 
 ```bash
 ./scripts/init.sh --yes          # generate .env, certificates, docker-compose.yml
@@ -108,7 +108,7 @@ sudo ./scripts/setup-host.sh     # the only step that needs root
 ./scripts/check-install.sh       # verify the install
 ```
 
-This script flow runs Docker Compose directly, without Komodo, and creates no user account. Create the first admin login with `scripts/create-admin.sh`, then run `sudo ./voipbin prepare-customer --admin-email <email>` for PSTN calls (see [Install with the Scripts](install/README.md#install-with-the-scripts)). For a local evaluation install, add `VOIPBIN_SANDBOX_DEV_SEED=true` to `.env` before running `start.sh` to create a test account (see [What Gets Created](install/README.md#what-gets-created)) and an API access key (this step needs `jq` on the host). Never enable it on a host reachable from the internet.
+This script flow runs Docker Compose directly, without Komodo, and creates no user account. Create the first admin login with `scripts/create-admin.sh`, then, as root, run `sudo ./voipbin prepare-customer --admin-email <email>` to prepare it for PSTN calls (see [Install with the Scripts](install/README.md#install-with-the-scripts)). For a local evaluation install, add `VOIPBIN_SANDBOX_DEV_SEED=true` to `.env` before running `start.sh` to create a test account (see [What Gets Created](install/README.md#what-gets-created)) and an API access key (this step needs `jq` on the host). Never enable it on a host reachable from the internet.
 
 </details>
 
@@ -133,7 +133,7 @@ To look around before installing, use the hosted instance. It is meant for evalu
   <b><a href="https://meet.voipbin.net">Meet</a></b>
 </p>
 
-Outbound PSTN calls and phone number purchases require an identity-verified customer account. On a self-hosted install you are the operator: the guided install verifies the first admin account and prepares it for PSTN calls, you manage the verification of other accounts, and you connect your own carriers (see [Connecting a PSTN Carrier](install/README.md#connecting-a-pstn-carrier)).
+Outbound PSTN calls and phone number purchases require an identity-verified customer account. On a self-hosted install you are the operator: the guided install verifies the first admin account and prepares it for PSTN calls (that admin can also access any other customer you create on the same install), you manage the verification of other accounts, and you connect your own carriers (see [Connecting a PSTN Carrier](install/README.md#connecting-a-pstn-carrier)).
 
 <p align="center">
   <img src="docs/images/admin.gif" alt="Admin Console with sample data: opening an AI team graph with two assistants from the Teams menu, linking a knowledge base and an MCP server to an assistant from the Assistants menu, and the event timeline of a call's flow run from the Activeflows menu" width="800" />
@@ -239,7 +239,7 @@ Download the latest APK from [voipbin/talk-release](https://github.com/voipbin/t
 - Outbound campaigns that run calls or flows against dial lists (outdials)
 - Contacts with addresses, interaction history, and cases
 - Talk, an agent workspace for channels, calls, cases, and contacts, in the browser and on Android
-- Live interpretation or a live transcript in Talk calls in the browser, kept in the call details afterwards
+- Live interpretation (browser) or a live transcript (browser and Android) in Talk calls, kept in the call details afterwards
 - Tags for organizing agents, queues, and contacts
 
 </td>
@@ -365,4 +365,4 @@ Questions are welcome on [Discord](https://discord.com/invite/waztvb63Yx). If Vo
 
 ## License
 
-VoIPBin is opensource software released under the [MIT License](LICENSE).
+VoIPBin is opensource software released under the [MIT License](LICENSE). The VoIPBin Talk Android app is distributed under its own terms; see [voipbin/talk-release](https://github.com/voipbin/talk-release).
