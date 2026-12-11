@@ -30,7 +30,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/hero.gif" alt="VoIPBin Admin Console with sample data: adding an AI Talk step to a call flow, connecting it between Answer and Queue Join, choosing the assistant, and reading the transcript of an AI call" width="800" />
+  <img src="docs/images/hero.gif" alt="VoIPBin Admin Console with sample data: opening a call flow from the Flows menu, adding an AI Talk step between Answer and Queue Join, choosing the assistant, then opening an AI call from the AI Calls menu and reading its transcript" width="800" />
   <br />
   <sub>Admin Console, recorded with sample data.</sub>
 </p>
@@ -80,12 +80,12 @@ cd voipbin/install
 sudo ./voipbin install
 ```
 
-The [guided install](install/README.md#guided-install-sudo-voipbin-install) runs on Linux (x86_64 with systemd). It checks the host, generates the configuration and certificates, sets up [Komodo](install/README.md#komodo-deployment-control-plane) as the deployment control plane, prepares the host, starts the services, verifies them, and creates the first admin account. It ends with the Admin Console URL, the admin email, and a random password shown once.
+The [guided install](install/README.md#guided-install-sudo-voipbin-install) runs on Linux (x86_64 with systemd). It checks the host, generates the configuration and certificates, sets up [Komodo](install/README.md#komodo-deployment-control-plane) as the deployment control plane, prepares the host, starts the services, verifies them, creates the first admin account, and prepares that account for PSTN calls. It ends with the Admin Console URL, the admin email, and a random password shown once.
 
 - **Open the apps.** Internal mode serves the Admin Console at `http://admin.voipbin.test:3003`, Talk at `http://talk.voipbin.test:3005`, Meet at `http://meet.voipbin.test:3004`, and the API at `https://api.voipbin.test:8443`.
 - **Two modes.** An internal mode with a local test domain for development, and an external mode for a real domain with your own TLS certificate. See [Install Modes](install/README.md#install-modes).
 - **Your keys, your providers.** Connect your own carriers, and bring your own AI and speech provider keys (see [Provider keys](install/README.md#provider-keys)).
-- **Requirements in short.** Docker Engine with Docker Compose v2, and 15 GiB or more of free disk. Some features need your own Google Cloud or AWS credentials. The full list is below.
+- **Requirements in short.** Docker Engine with Docker Compose v2, and 15 GiB or more of free disk. Some features need your own Google Cloud or AWS credentials or other provider keys. The full list is below.
 
 <details>
 <summary><b>Requirements</b></summary>
@@ -94,7 +94,7 @@ The [guided install](install/README.md#guided-install-sudo-voipbin-install) runs
 - The installer also needs `curl`, `openssl`, `python3`, and `ss` (iproute2) on the host.
 - Internal mode uses mkcert certificates; `setup-host.sh` installs mkcert with apt if it is missing. On a distribution without apt, install mkcert first.
 - External mode needs a directly routable host (on-prem server, corporate LAN, or a cloud environment with multiple routable IPs) with separate IP addresses for the host, Kamailio, and RTPEngine. A single-public-IP cloud VM behind NAT is not supported yet.
-- File storage and knowledge bases need a Google Cloud project and service-account key. Text-to-speech playback and real-time transcription need Google Cloud or AWS credentials.
+- File storage and knowledge bases need a Google Cloud project and service-account key. Text-to-speech playback and real-time transcription need Google Cloud or AWS credentials. Call interpretation needs a Google API key for translation, Google Cloud or AWS credentials for speech recognition, and an ElevenLabs key for the translated speech by default; for English and Spanish listeners the translated speech can run on the optional local speech sidecar instead.
 
 </details>
 
@@ -108,7 +108,7 @@ sudo ./scripts/setup-host.sh     # the only step that needs root
 ./scripts/check-install.sh       # verify the install
 ```
 
-This script flow runs Docker Compose directly, without Komodo, and creates no user account. Create the first admin login with `scripts/create-admin.sh` (see [Install with the Scripts](install/README.md#install-with-the-scripts)). For a local evaluation install, add `VOIPBIN_SANDBOX_DEV_SEED=true` to `.env` before running `start.sh` to create a test account (see [What Gets Created](install/README.md#what-gets-created)) and an API access key (this step needs `jq` on the host). Never enable it on a host reachable from the internet.
+This script flow runs Docker Compose directly, without Komodo, and creates no user account. Create the first admin login with `scripts/create-admin.sh`, then run `sudo ./voipbin prepare-customer --admin-email <email>` for PSTN calls (see [Install with the Scripts](install/README.md#install-with-the-scripts)). For a local evaluation install, add `VOIPBIN_SANDBOX_DEV_SEED=true` to `.env` before running `start.sh` to create a test account (see [What Gets Created](install/README.md#what-gets-created)) and an API access key (this step needs `jq` on the host). Never enable it on a host reachable from the internet.
 
 </details>
 
@@ -133,10 +133,10 @@ To look around before installing, use the hosted instance. It is meant for evalu
   <b><a href="https://meet.voipbin.net">Meet</a></b>
 </p>
 
-Outbound PSTN calls and phone number purchases require an identity-verified customer account. On a self-hosted install you are the operator: you manage account verification and connect your own carriers.
+Outbound PSTN calls and phone number purchases require an identity-verified customer account. On a self-hosted install you are the operator: the guided install verifies the first admin account and prepares it for PSTN calls, you manage the verification of other accounts, and you connect your own carriers (see [Connecting a PSTN Carrier](install/README.md#connecting-a-pstn-carrier)).
 
 <p align="center">
-  <img src="docs/images/admin.gif" alt="Admin Console with sample data: an AI team graph with two assistants, linking a knowledge base and an MCP server to an assistant, and the event timeline of a call's flow run" width="800" />
+  <img src="docs/images/admin.gif" alt="Admin Console with sample data: opening an AI team graph with two assistants from the Teams menu, linking a knowledge base and an MCP server to an assistant from the Assistants menu, and the event timeline of a call's flow run from the Activeflows menu" width="800" />
   <br />
   <b>Admin Console</b>
   <br />
@@ -144,11 +144,11 @@ Outbound PSTN calls and phone number purchases require an identity-verified cust
 </p>
 
 <p align="center">
-  <img src="docs/images/talk.gif" alt="Talk with sample data: a team channel, a case with the linked customer conversation and a reply being sent, and the call history with the dialpad" width="800" />
+  <img src="docs/images/talk.gif" alt="Talk with sample data: a team channel, a reply in a customer conversation, and a call where the agent picks the caller's language, starts interpretation, and reads the captions in both languages" width="800" />
   <br />
   <b>Talk</b>
   <br />
-  <sub>Workspace for agents: channels and threads, calls, cases, and contacts.<br />Shown with sample data: a team channel, a customer conversation in a case, and the dialpad.</sub>
+  <sub>Workspace for agents: channels and threads, calls, cases, and contacts.<br />Shown with sample data: a team channel, a customer conversation in a case, and live interpretation on a call.</sub>
 </p>
 
 <p align="center">
@@ -158,6 +158,23 @@ Outbound PSTN calls and phone number purchases require an identity-verified cust
   <br />
   <sub>Browser-based audio conferencing.<br />Shown with sample data: a voice call with the mute control.</sub>
 </p>
+
+## VoIPBin Talk for Android
+
+<p align="center">
+  <img src="docs/images/talk-android.png" alt="VoIPBin Talk on Android with sample data: the call history with colleagues and the Ready status, and a connected call with mute, hold, keypad, transfer, and record" width="520" />
+  <br />
+  <sub>VoIPBin Talk on Android, shown with sample data.</sub>
+</p>
+
+VoIPBin Talk is the agent app for Android phones. Sign in with a VoIPBin agent account to take and place calls on your extension, follow team channels and direct messages, and work on the cases assigned to you.
+
+- **Calls.** The app registers your extension over secure WebSocket. During a call: mute, hold, keypad, transfer, record, and a live transcript.
+- **Chats and cases.** Team channels, direct messages, and your cases with the linked customer conversation.
+- **Insight.** When an Insight assistant is set up for your account, ask it to summarize a case or suggest a reply, and review the draft before it is sent.
+- **Your own server.** The app signs in to voipbin.net unless you change it under Server settings. By default a self-hosted install serves its API on port 8443; in that case enter the full API URL under Advanced (for example `https://api.example.com:8443/`). The app connects only over HTTPS and WSS, with a certificate the phone trusts, so an internal-mode install with its local test domain is not reachable as installed.
+
+Download the latest APK from [voipbin/talk-release](https://github.com/voipbin/talk-release) ([direct link](https://github.com/voipbin/talk-release/releases/latest/download/voipbin-talk.apk)), and check its SHA-256 against the release notes before you install it (`sha256sum voipbin-talk.apk`). Requires Android 8.0 or later.
 
 ## What you get
 
@@ -169,6 +186,7 @@ Outbound PSTN calls and phone number purchases require an identity-verified cust
 
 - Inbound and outbound calls over PSTN, SIP, and WebRTC, with SIP extensions and trunks
 - Call transfer, group calls, recording, and real-time transcription
+- Real-time voice interpretation on two-party calls, in one or both directions
 - Audio conferences with recording and transcription, and participant removal from the API or Admin Console
 - Text-to-speech playback in calls, plus streaming speech for live audio
 - Outbound routing, provider selection, and outbound controls per account
@@ -180,9 +198,9 @@ Outbound PSTN calls and phone number purchases require an identity-verified cust
 ### Messaging and channels
 
 - SMS
-- Outbound email
+- Outbound email, with recordings or stored files as attachments
 - Embeddable web chat widget
-- Social messaging through LINE and WhatsApp accounts
+- Social messaging through LINE, WhatsApp, and KakaoTalk accounts (KakaoTalk connects through a provider)
 - Conversations that group messages per peer address and channel
 
 </td>
@@ -220,7 +238,8 @@ Outbound PSTN calls and phone number purchases require an identity-verified cust
 - Agents and queues with routing to available agents
 - Outbound campaigns that run calls or flows against dial lists (outdials)
 - Contacts with addresses, interaction history, and cases
-- Talk, an agent workspace for channels, calls, cases, and contacts
+- Talk, an agent workspace for channels, calls, cases, and contacts, in the browser and on Android
+- Live interpretation or a live transcript in Talk calls in the browser, kept in the call details afterwards
 - Tags for organizing agents, queues, and contacts
 
 </td>
@@ -254,7 +273,7 @@ List your numbers:
 curl "$VOIPBIN_API/numbers?accesskey=$VOIPBIN_ACCESSKEY"
 ```
 
-Create an AI voice assistant. `engine_model` takes a model ID from `GET /ai_models`; for direct-provider models such as this one, `engine_key` is your key for that model's provider. On a self-hosted install, the speech providers used here also need their keys stored through the installer (see [Provider keys](install/README.md#provider-keys)).
+Create an AI voice assistant. `engine_model` takes a model ID from `GET /ai_models`; for direct-provider models such as this one, `engine_key` is your key for that model's provider. On a self-hosted install, the speech providers used here also need their keys in `.env` (see [Provider keys](install/README.md#provider-keys)).
 
 ```bash
 curl -X POST "$VOIPBIN_API/ais?accesskey=$VOIPBIN_ACCESSKEY" \
@@ -324,6 +343,7 @@ The backend source lives in [voipbin/monorepo](https://github.com/voipbin/monore
 | [voipbin/voipbin-go](https://github.com/voipbin/voipbin-go) | Go SDK |
 | [voipbin/vn](https://github.com/voipbin/vn) | Command-line client |
 | [voipbin/mcp](https://github.com/voipbin/mcp) | MCP server for AI agents |
+| [voipbin/talk-release](https://github.com/voipbin/talk-release) | Android APK releases of VoIPBin Talk |
 
 The former `voipbin/install` and `voipbin/sandbox` repositories are archived; the installer now lives in [`install/`](install/).
 
