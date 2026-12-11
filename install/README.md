@@ -805,32 +805,36 @@ Sign in to the Admin Console with the email and password from the install output
 
 #### Admin Console
 
-![Admin Console](docs/images/admin-console.png)
+![Admin Console with sample data](../docs/images/admin.gif)
 
-The Admin Console is your central management hub:
-- Manage customers, extensions, and agents
-- Visual flow builder for IVR and call routing
-- Real-time call monitoring and analytics
-- Billing and usage tracking
+The Admin Console is where you set up and watch the platform. What you see depends on the role of the signed-in agent; the first admin of a guided install sees everything below.
+- Visual flow editor for call and message handling
+- Numbers, channel connections (LINE, WhatsApp, and KakaoTalk), agents, extensions, trunks, contacts, and cases
+- AI assistants, AI teams, knowledge bases, MCP servers, and the records of AI calls, summaries, audits, and prompt proposals
+- Dashboards for voice, messaging, AI, and the platform, and the event timeline of each flow run
+- For admins: the customer profile, outbound settings, billing, and access keys
+- For project admin accounts, including the first admin of a guided install: customers, carrier providers with diagnostics, and routes
 
 #### Talk (Agent Team Messenger)
 
-![Talk](docs/images/talk.png)
+![Talk with sample data](../docs/images/talk.gif)
 
-Talk is a team collaboration platform for agents:
-- Real-time messaging and team chat
-- Integrated voice calling with WebRTC
-- Agent presence and availability status
-- Call history and conversation tracking
+Talk is the workspace for agents:
+- Team channels, direct messages, threads, and mentions, with cases and calls shared as references in a message
+- Cases with the linked customer conversation, and contacts
+- Browser calls on your WebRTC extension: dialpad, call history, transfer, and recording
+- During a call, live interpretation between two languages, or a live transcript (the transcript is off while interpretation runs); both are kept in the call details afterwards
+- Colleagues' online status in the Agents list
+- Also on Android phones: see [voipbin/talk-release](https://github.com/voipbin/talk-release) for the APK (Android 8.0 or later)
 
 #### Meet (Voice Conferencing)
 
-![Meet](docs/images/meet.png)
+![Meet with sample data](../docs/images/meet.gif)
 
-Meet provides simple voice conferencing:
-- Join audio conference rooms via browser
-- WebRTC-powered for easy access
-- Dial-in via SIP supported
+Meet provides voice conferencing in the browser:
+- Join an audio conference with its link or ID
+- Set the name others see
+- Mute control and a speaking indicator
 
 ### What Gets Created
 
