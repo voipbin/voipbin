@@ -1554,22 +1554,22 @@ It ensures the following for that customer and ends with a `VOIPBIN_PREPARE: sta
 | Identity verification | `verified`. A `rejected` customer is not touched and the command stops with an error. |
 | Admin agent permission | includes ProjectSuperAdmin and CustomerAdmin (permission value 33), needed to create providers, routes and the outbound config through the API. |
 | Billing plan | `unlimited` (a self-hosted install has no metering). The command waits for the billing account and fails when it never appears. |
-| Outbound config | created when missing, with every ISO 3166 country (251 lower-case codes, no wildcard) in `destination_whitelist`. An empty whitelist is filled the same way. A whitelist that already has entries is kept. |
+| Outbound config | created when missing, with every ISO 3166 country (251 lower-case codes, no wildcard) in `destination_whitelist`. An empty whitelist is filled the same way. A whitelist that already has entries is kept. The whitelist limits both outgoing PSTN calls and outgoing SMS/MMS messages (messages only with a `bin-message-manager` build that includes the check, see the changelog). |
 
-Run it again and you get the same state. It is a declarative "ensure" command, so running it **also puts back** what you changed on purpose: it raises the admin permission again, fills a whitelist you emptied to block calls, and sets the plan back to `unlimited`. If you blocked outbound calls by emptying the whitelist, do not run it again.
+Run it again and you get the same state. It is a declarative "ensure" command, so running it **also puts back** what you changed on purpose: it raises the admin permission again, fills a whitelist you emptied to block calls and messages, and sets the plan back to `unlimited`. If you blocked outbound calls and SMS/MMS by emptying the whitelist, do not run it again.
 
 A permission is part of the login token. After the permission changes, sign in again (admin console and API tokens) before you use the provider and route calls below; a token from before the change is answered with `403`.
 
 **Security notes**
 
-- **Calls to every country are allowed.** The whitelist holds all countries so that the first call works without another step. Anyone who holds the admin login (or an API token of it) can place calls to expensive destinations through your carrier account (toll fraud). Narrow the list to the countries you call, as soon as you can:
+- **Calls and messages to every country are allowed.** The whitelist holds all countries so that the first call works without another step. Anyone who holds the admin login (or an API token of it) can place calls and send SMS/MMS to expensive destinations through your carrier account (toll fraud). Narrow the list to the countries you call, as soon as you can:
 
   ```bash
   curl -sk -X PUT "$API/v1.0/outbound_config" -H "Authorization: Bearer $TOKEN" \
     -H "Content-Type: application/json" -d '{"destination_whitelist": ["us", "ca", "kr"]}'
   ```
 
-  Use lower-case ISO 3166 alpha-2 codes. An empty list `[]` blocks every PSTN call; block calls that way and do not delete the outbound config, because a deleted one cannot be created again (`prepare-customer` stops with `HTTP 409`). Also set limits and alerts at your carrier.
+  Use lower-case ISO 3166 alpha-2 codes. An empty list `[]` blocks every PSTN call and every outgoing SMS/MMS message (a refused message is answered with `403` and the reason `DESTINATION_NOT_WHITELISTED`; this also happens for a country outside the list and for a customer that has no outbound config); block them that way and do not delete the outbound config, because a deleted one cannot be created again (`prepare-customer` stops with `HTTP 409`). Also set limits and alerts at your carrier.
 - **The admin account can see other customers.** Permission 33 includes ProjectSuperAdmin, which skips the customer check. If you create more customers on the same install, the first admin has access to their resources too: there is no tenant isolation between customers on one install.
 - Calls placed through a provider are real calls that your carrier bills.
 - The development seed (`VOIPBIN_SANDBOX_DEV_SEED`) is for development only and does not run `prepare-customer`.
