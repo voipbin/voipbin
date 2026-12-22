@@ -1554,7 +1554,7 @@ It ensures the following for that customer and ends with a `VOIPBIN_PREPARE: sta
 | Identity verification | `verified`. A `rejected` customer is not touched and the command stops with an error. |
 | Admin agent permission | includes ProjectSuperAdmin and CustomerAdmin (permission value 33), needed to create providers, routes and the outbound config through the API. |
 | Billing plan | `unlimited` (a self-hosted install has no metering). The command waits for the billing account and fails when it never appears. |
-| Outbound config | created when missing, with every ISO 3166 country (251 lower-case codes, no wildcard) in `destination_whitelist`. An empty whitelist is filled the same way. A whitelist that already has entries is kept. The whitelist limits both outgoing PSTN calls and outgoing SMS/MMS messages (messages only with a `bin-message-manager` build that includes the check, see the changelog). |
+| Outbound config | created when missing, with every ISO 3166 country (251 lower-case codes, no wildcard) in `destination_whitelist`. An empty whitelist is filled the same way. A whitelist that already has entries is kept. The whitelist limits both outgoing PSTN calls and outgoing SMS/MMS messages. |
 
 Run it again and you get the same state. It is a declarative "ensure" command, so running it **also puts back** what you changed on purpose: it raises the admin permission again, fills a whitelist you emptied to block calls and messages, and sets the plan back to `unlimited`. If you blocked outbound calls and SMS/MMS by emptying the whitelist, do not run it again.
 
