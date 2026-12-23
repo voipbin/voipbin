@@ -1143,9 +1143,10 @@ AWS_SECRET_KEY=
 # ==============================================================================
 JWT_KEY=$JWT_KEY
 MYSQL_ROOT_PASSWORD=$MYSQL_ROOT_PASSWORD
-# Encryption keys for the secrets ai-manager stores in the database. Generated
-# once and reused when init.sh is re-run. Back up this file: a lost key cannot
-# be recovered and the secrets stored under it become unreadable.
+# Encryption keys for the secrets ai-manager and webchat-manager store in the
+# database. Generated once and reused when init.sh is re-run. Back up this file:
+# a lost key cannot be recovered and the secrets stored under it become
+# unreadable.
 MCP_SECRET_ENCRYPTION_KEYS=$MCP_SECRET_ENCRYPTION_KEYS
 ENGINE_BASE_KEY_ENCRYPTION_KEYS=$ENGINE_BASE_KEY_ENCRYPTION_KEYS
 POPPY_ENCRYPTION_KEYS=$POPPY_ENCRYPTION_KEYS
