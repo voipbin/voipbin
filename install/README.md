@@ -1548,12 +1548,21 @@ If you stopped an earlier `sudo ./voipbin install` before it finished and contin
    docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS conversation_poppy_conversations, conversation_poppy_events, conversation_poppy_requests"'
    ```
 
-3. If you already started the new services after the restore, `webchat` shows version 4 or `conversation` version 5 with `dirty` 1. For such a service (and only then) stop it (`docker compose stop webchat-manager conversation-manager`; on a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` first), run its `DROP TABLE` block from step 2, and set its version back:
+3. If you already started the new services after the restore, `webchat` shows version 4 or `conversation` version 5 with `dirty` 1. Do the block of a service only when that service is in this state: it stops the service, then run its `DROP TABLE` block from step 2, then set its version back. On a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` first.
+
+   Only if `webchat` is dirty at version 4:
 
    ```bash
-   # webchat
+   docker compose stop webchat-manager
+   # run the webchat DROP TABLE block of step 2 here, then:
    docker compose run --rm --no-deps --entrypoint /app/bin/webchat-control webchat-manager migrate force 2
-   # conversation
+   ```
+
+   Only if `conversation` is dirty at version 5:
+
+   ```bash
+   docker compose stop conversation-manager
+   # run the conversation DROP TABLE block of step 2 here, then:
    docker compose run --rm --no-deps --entrypoint /app/bin/conversation-control conversation-manager migrate force 1
    ```
 
