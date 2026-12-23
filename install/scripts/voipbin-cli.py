@@ -3899,11 +3899,11 @@ class VoIPBinCLI:
         if follow:
             print(f"Following logs for {service}... (Ctrl+C to stop)")
             try:
-                os.system(f"docker compose logs -f --tail={lines} {service}")
+                os.system(f"docker compose logs -f --tail={shlex.quote(str(lines))} {shlex.quote(service)}")
             except KeyboardInterrupt:
                 print()
         else:
-            result = run_cmd(f"docker compose logs --tail={lines} {service} 2>&1")
+            result = run_cmd(f"docker compose logs --tail={shlex.quote(str(lines))} {shlex.quote(service)} 2>&1")
             print(result)
 
     def cmd_ast(self, args):
@@ -6002,11 +6002,11 @@ Type 'registrar <subcommand> help' for more details.
 
         print(f"\n{bold('Setting up VoIP network interfaces...')}\n")
 
-        cmd = script_path
+        cmd = [script_path]
         if external_ip:
-            cmd += f" --external-ip {external_ip}"
+            cmd += ["--external-ip", external_ip]
 
-        os.system(cmd)
+        subprocess.call(cmd)
 
     def network_teardown(self):
         """Teardown VoIP network interfaces"""
