@@ -1566,7 +1566,20 @@ If you stopped an earlier `sudo ./voipbin install` before it finished and contin
    docker compose run --rm --no-deps --entrypoint /app/bin/conversation-control conversation-manager migrate force 1
    ```
 
-4. A backup from before the key existed also restores a configuration without it. Take the value from the newest `*.pre-restore*` copy that has `POPPY_ENCRYPTION_KEYS` (`.env.pre-restore*`, on a Komodo install `.env.komodo.pre-restore*`; a time stamp suffix marks a later copy). Put it back into `.env`, or on a Komodo install create the Variable again and run `sudo ./voipbin komodo setup`.
+4. A backup from before the key existed also restores a configuration without it. `restore` kept the previous files as `*.pre-restore*`; they belong to root, so read them with `sudo`. List the copies that hold a key (a time stamp suffix marks a later copy):
+
+   ```bash
+   sudo sh -c "grep -l '^POPPY_ENCRYPTION_KEYS=.' .env*.pre-restore*"
+   ```
+
+   On a host install put the line of the newest one back into `.env` (replace the file name):
+
+   ```bash
+   [ -z "$(tail -c1 .env)" ] || echo >> .env
+   sudo grep '^POPPY_ENCRYPTION_KEYS=' .env.pre-restore | tail -1 >> .env
+   ```
+
+   On a Komodo install create the Variable `VOIPBIN__POPPY_ENCRYPTION_KEYS` again with the value from the newest `.env.komodo.pre-restore*` copy, then run `sudo ./voipbin komodo setup`.
 5. `sudo ./voipbin start`.
 
 #### Troubleshooting an upgrade
