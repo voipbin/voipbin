@@ -861,10 +861,10 @@ A Poppy lets the personal AI agents of your customers reach your company over th
 
 A Poppy needs the public API address to be `https://` with a host name on port **443**, without a path. **A default install serves the API on `:8443`, so it cannot offer Poppy.** On such an address turning sign-in on still succeeds, but generating the documents is refused with `409` (`POPPY_ISSUER_UNAVAILABLE`), and nothing is served to personal agents. There are two ways to get port 443:
 
-- Run the built-in [web reverse proxy](#web-reverse-proxy-port-less-urls) (external mode with your own certificate).
-- Put your own proxy with a trusted certificate in front of the API and set `API_PUBLIC_BASE_URL=https://<your API host>` (in `.env`; on a Komodo install in the Variable `VOIPBIN__API_PUBLIC_BASE_URL`), then run `sudo ./voipbin start`. The proxy has to connect to api-manager from a private address and send `X-Forwarded-For`; otherwise all visitors share one limit for sign-in text messages. On a host install a later `init.sh` run derives the address from the domain again and overwrites your value.
+- On a **new** install, choose the built-in [web reverse proxy](#web-reverse-proxy-port-less-urls) (external mode with your own certificate). Do not run `init.sh` again on an existing install to get it: that replaces the database passwords, and a Komodo install refuses. Use your own proxy there.
+- Put your own proxy with a trusted certificate in front of the API and set `API_PUBLIC_BASE_URL=https://<your API host>` (in `.env`; on a Komodo install in the Variable `VOIPBIN__API_PUBLIC_BASE_URL`), then run `sudo ./voipbin start` (an install made before Poppy needs [the two lines](#poppy-key-and-public-address-existing-installs) in `docker-compose.yml` first). The proxy has to connect to api-manager from a private address and send `X-Forwarded-For`; otherwise all visitors share one limit for sign-in text messages. On a host install a later `init.sh` run derives the address from the domain again and overwrites your value.
 
-The issuer of every Poppy is below this address. If you change the address or the domain after you published the Poppy documents, download and publish them again; agents that signed in before may have to sign in again. Behind any reverse proxy the request rate limits of the public Poppy routes may be shared by all visitors. Each sign-in code is a text message that your carrier charges for.
+The issuer of every Poppy is below this address. If you change the address or the domain after you published the Poppy documents, download and publish them again; agents that signed in before may have to sign in again. Behind any reverse proxy, including the built-in one, the request rate limits of the public Poppy routes are counted by the proxy's address and so are shared by all visitors; `X-Forwarded-For` only separates visitors for the sign-in text message limit. Each sign-in code is a text message that your carrier charges for.
 
 #### Signing key encryption
 
@@ -1534,19 +1534,26 @@ If you stopped an earlier `sudo ./voipbin install` before it finished and contin
    docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "SELECT version, dirty FROM webchat_schema_migrations; SELECT version, dirty FROM conversation_schema_migrations"'
    ```
 
-2. Only for a backup from before the upgrade, that is `webchat` version 2 or lower and `conversation` version 1, drop the tables of that service. A higher version that is not dirty means the backup already contains the Poppy data: do not drop anything.
+2. Decide for each service on its own version. Run a block only when its condition holds. A higher version that is not dirty means the backup already contains the Poppy data: do not drop anything.
+
+   Only if `webchat` is at version 2 or lower:
 
    ```bash
-   # webchat
    docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS webchat_poppies, webchat_poppy_keys, webchat_poppy_grants, webchat_poppy_authorization_codes, webchat_poppy_device_codes, webchat_poppy_refresh_tokens"'
-   # conversation
+   ```
+
+   Only if `conversation` is at version 1:
+
+   ```bash
    docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS conversation_poppy_conversations, conversation_poppy_events, conversation_poppy_requests"'
    ```
 
-3. If you already started the new services after the restore, they show `webchat` version 4 or `conversation` version 5 with `dirty` 1. Stop them (`docker compose stop webchat-manager conversation-manager`; on a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` first), drop the tables as in step 2, then set the versions back:
+3. If you already started the new services after the restore, `webchat` shows version 4 or `conversation` version 5 with `dirty` 1. For such a service (and only then) stop it (`docker compose stop webchat-manager conversation-manager`; on a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` first), run its `DROP TABLE` block from step 2, and set its version back:
 
    ```bash
+   # webchat
    docker compose run --rm --no-deps --entrypoint /app/bin/webchat-control webchat-manager migrate force 2
+   # conversation
    docker compose run --rm --no-deps --entrypoint /app/bin/conversation-control conversation-manager migrate force 1
    ```
 
