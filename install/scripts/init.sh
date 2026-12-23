@@ -590,7 +590,8 @@ generate_random_key_short() {
 # --- Encryption keys for stored secrets ----------------------------------------
 # MCP_SECRET_ENCRYPTION_KEYS and ENGINE_BASE_KEY_ENCRYPTION_KEYS (ai-manager)
 # protect the MCP secrets and the engine keys that ai-manager stores in the
-# database. The provider keys of the other services are not stored: the
+# database, and POPPY_ENCRYPTION_KEYS (webchat-manager) protects the Poppy
+# issuer signing keys it stores there. The provider keys of the other services are not stored: the
 # services read them from their container environment (see .env.template).
 # Each is a comma separated list of <version>:<base64 of 32 bytes>; the highest
 # version encrypts and every listed version decrypts. They are generated here
@@ -599,7 +600,7 @@ generate_random_key_short() {
 # path that rewrites .env.
 
 # is_valid_encryption_keys <value>
-# Same rule as ai-manager's parser: each non-empty item, once trimmed, is
+# Same rule as the services' parser: each non-empty item, once trimmed, is
 # <positive integer>:<base64 of exactly 32 bytes> and no version repeats.
 # Versions are limited to 9 digits (the parser's integer range is wider; being
 # stricter only ever keeps a value instead of reusing it). Returns 1 for an
@@ -631,12 +632,15 @@ is_valid_encryption_keys() {
 #   - missing or empty: a new "1:<base64 32 random bytes>"
 #   - anything else: kept as it is and a warning printed. ai-manager refuses to
 #     start on a malformed MCP_SECRET_ENCRYPTION_KEYS or
-#     ENGINE_BASE_KEY_ENCRYPTION_KEYS. The operator must fix it; overwriting it
+#     ENGINE_BASE_KEY_ENCRYPTION_KEYS, webchat-manager on a malformed
+#     POPPY_ENCRYPTION_KEYS. The operator must fix it; overwriting it
 #     could destroy a key they still need. A value with shell metacharacters is
 #     single-quoted because start.sh sources .env; one containing a single quote
 #     cannot be preserved safely and stops the run (before anything is written).
 resolve_encryption_key() {
     local _rek_name="$1" _rek_cur _rek_item _rek_out _rek_joined=""
+    local _rek_service="ai-manager"
+    [[ "$_rek_name" == "POPPY_ENCRYPTION_KEYS" ]] && _rek_service="webchat-manager"
     local -a _rek_items=()
     _REK_RESULT=""
     _rek_cur="$(get_env_var "$ENV_FILE" "$_rek_name")"
@@ -677,7 +681,7 @@ resolve_encryption_key() {
     if [[ "$_rek_cur" == *\'* ]]; then
         die 1 "$_rek_name in the existing .env is not a valid key list and contains a single quote, so it cannot be kept safely; fix or remove that line and re-run init.sh"
     fi
-    log_warn "  $_rek_name in the existing .env is not a valid key list and was kept unchanged; ai-manager will refuse to start until you fix it or clear the line and re-run init.sh"
+    log_warn "  $_rek_name in the existing .env is not a valid key list and was kept unchanged; $_rek_service will refuse to start until you fix it or clear the line and re-run init.sh"
     if [[ "$_rek_cur" =~ ^[A-Za-z0-9+/=:,._-]*$ ]]; then
         _REK_RESULT="$_rek_cur"
     else
@@ -687,7 +691,8 @@ resolve_encryption_key() {
 }
 
 # ensure_encryption_keys
-# Resolves MCP_SECRET_ENCRYPTION_KEYS and ENGINE_BASE_KEY_ENCRYPTION_KEYS. Called
+# Resolves MCP_SECRET_ENCRYPTION_KEYS, ENGINE_BASE_KEY_ENCRYPTION_KEYS and
+# POPPY_ENCRYPTION_KEYS. Called
 # from main() right after check_existing_env_compat (which includes the
 # overwrite prompt: answering N exits there) and before anything is written, so
 # the old values are still readable and a failure here changes nothing.
@@ -697,6 +702,8 @@ ensure_encryption_keys() {
     MCP_SECRET_ENCRYPTION_KEYS="$_REK_RESULT"
     resolve_encryption_key ENGINE_BASE_KEY_ENCRYPTION_KEYS
     ENGINE_BASE_KEY_ENCRYPTION_KEYS="$_REK_RESULT"
+    resolve_encryption_key POPPY_ENCRYPTION_KEYS
+    POPPY_ENCRYPTION_KEYS="$_REK_RESULT"
     echo ""
 }
 
@@ -1141,6 +1148,7 @@ MYSQL_ROOT_PASSWORD=$MYSQL_ROOT_PASSWORD
 # be recovered and the secrets stored under it become unreadable.
 MCP_SECRET_ENCRYPTION_KEYS=$MCP_SECRET_ENCRYPTION_KEYS
 ENGINE_BASE_KEY_ENCRYPTION_KEYS=$ENGINE_BASE_KEY_ENCRYPTION_KEYS
+POPPY_ENCRYPTION_KEYS=$POPPY_ENCRYPTION_KEYS
 DATABASE_ASTERISK_USERNAME=$DATABASE_ASTERISK_USERNAME
 DATABASE_ASTERISK_PASSWORD=$DATABASE_ASTERISK_PASSWORD
 RABBITMQ_DEFAULT_USER=$RABBITMQ_DEFAULT_USER

@@ -493,6 +493,16 @@ compose_service_block() {
     [[ "$count" -eq 2 ]]
 }
 
+@test "docker-compose.yml.dist webchat-manager reads the Poppy key and the same public API address as api-manager" {
+    local block line
+    block="$(compose_service_block webchat-manager)"
+    grep -qF -- '- POPPY_ENCRYPTION_KEYS=${POPPY_ENCRYPTION_KEYS:-}' <<< "$block"
+    line="$(grep -F -- '- API_PUBLIC_BASE_URL=' <<< "$(compose_service_block api-manager)")"
+    [[ -n "$line" ]]
+    grep -qxF -- "$line" <<< "$block"
+    [[ "$(grep -c 'POPPY_ENCRYPTION_KEYS' "$PROJECT_ROOT/docker-compose.yml.dist")" -eq 1 ]]
+}
+
 @test "docker-compose.yml.dist runs interpret-manager, the push service and the two local speech sidecars" {
     local f="$PROJECT_ROOT/docker-compose.yml.dist" svc="push-manager"
     grep -qE '^  interpret-manager:$' "$f"
@@ -509,7 +519,7 @@ compose_service_block() {
 
 @test "docker-compose.yml.dist carries no key-shaped or URL-shaped literal for the key variables" {
     # Values must be \${...} references or the empty defaults, never a literal.
-    if grep -E '(MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS)=[^$]' "$PROJECT_ROOT/docker-compose.yml.dist"; then return 1; fi
+    if grep -E '(MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS|POPPY_ENCRYPTION_KEYS)=[^$]' "$PROJECT_ROOT/docker-compose.yml.dist"; then return 1; fi
     if grep -E 'LOCAL_LLM_(MODELS|ENDPOINTS)=[^$]' "$PROJECT_ROOT/docker-compose.yml.dist"; then return 1; fi
     if grep -Eq '[0-9]+:[A-Za-z0-9+/]{43}=' "$PROJECT_ROOT/docker-compose.yml.dist"; then return 1; fi
 }
@@ -518,6 +528,7 @@ compose_service_block() {
 # and no same-named shell variables; stdout and stderr go to separate files.
 compose_render_new_keys() {
     env -u MCP_SECRET_ENCRYPTION_KEYS -u ENGINE_BASE_KEY_ENCRYPTION_KEYS \
+        -u POPPY_ENCRYPTION_KEYS -u API_PUBLIC_BASE_URL \
         -u LOCAL_LLM_MODELS -u LOCAL_LLM_ENDPOINTS \
         -u OPENAI_API_KEY -u TWILIO_ACCOUNT_SID -u TWILIO_AUTH_TOKEN -u TELNYX_API_KEY \
         docker compose --env-file "$1" -f "$PROJECT_ROOT/docker-compose.yml.dist" config \
@@ -548,7 +559,7 @@ EOF
     [[ "$status" -eq 0 ]]
     # No warning mentions any of the key variables (the older references
     # without defaults are filled by the fixture).
-    if grep -Eq 'MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS|API_KEY|TWILIO|TELNYX|LOCAL_LLM|LOCAL_STT|LOCAL_TTS|FCM' "$TEST_TEMP_DIR/render.err"; then return 1; fi
+    if grep -Eq 'MCP_SECRET_ENCRYPTION_KEYS|ENGINE_BASE_KEY_ENCRYPTION_KEYS|POPPY|API_PUBLIC|API_KEY|TWILIO|TELNYX|LOCAL_LLM|LOCAL_STT|LOCAL_TTS|FCM' "$TEST_TEMP_DIR/render.err"; then return 1; fi
     [[ "$(grep -c 'LOCAL_LLM_MODELS:' "$TEST_TEMP_DIR/render.out")" -eq 2 ]]
     grep -Eq "LOCAL_LLM_MODELS: '?\[\]'?$" "$TEST_TEMP_DIR/render.out"
     # The endpoints have no default of their own: empty means off.
@@ -558,6 +569,9 @@ EOF
     # Empty keys render as an empty value, so ai-manager starts with its warning.
     grep -Eq "MCP_SECRET_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
     grep -Eq "ENGINE_BASE_KEY_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
+    grep -Eq "POPPY_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
+    # api-manager and webchat-manager resolve the same default address.
+    [[ "$(grep -c 'API_PUBLIC_BASE_URL: https://api.voipbin.test:8443$' "$TEST_TEMP_DIR/render.out")" -eq 2 ]]
     grep -q 'GOOGLE_APPLICATION_CREDENTIALS: /tmp/google_service_account.json' "$TEST_TEMP_DIR/render.out"
     grep -Eq 'DATABASE_DSN: root:.*@tcp\(db:3306\)/bin_manager' "$TEST_TEMP_DIR/render.out"
     # The sidecars are off by default.
@@ -570,12 +584,15 @@ EOF
         skip "docker compose not available"
     fi
     compose_write_fixture_env
-    local mcp engine
+    local mcp engine poppy
     mcp="1:$(openssl rand -base64 32)"; engine="1:$(openssl rand -base64 32)"
+    poppy="1:$(openssl rand -base64 32)"
     {
         cat "$TEST_TEMP_DIR/fixture.env"
         echo "MCP_SECRET_ENCRYPTION_KEYS=$mcp"
         echo "ENGINE_BASE_KEY_ENCRYPTION_KEYS=$engine"
+        echo "POPPY_ENCRYPTION_KEYS=$poppy"
+        echo 'API_PUBLIC_BASE_URL=https://api.example.invalid'
         echo 'OPENAI_API_KEY=fake-openai-key-for-test'
         echo 'TWILIO_ACCOUNT_SID=ACfaketestsid'
         echo 'TWILIO_AUTH_TOKEN=fake-twilio-token-for-test'
@@ -590,6 +607,8 @@ EOF
     [[ "$status" -eq 0 ]]
     grep -qF "$mcp" "$TEST_TEMP_DIR/render.out"
     grep -qF "$engine" "$TEST_TEMP_DIR/render.out"
+    grep -qF "$poppy" "$TEST_TEMP_DIR/render.out"
+    [[ "$(grep -c 'API_PUBLIC_BASE_URL: https://api.example.invalid$' "$TEST_TEMP_DIR/render.out")" -eq 2 ]]
     # number-manager and message-manager both read the Twilio and Telnyx values;
     # ai-manager and the pipecat runner both read the OpenAI key.
     [[ "$(grep -c 'TWILIO_ACCOUNT_SID: ACfaketestsid' "$TEST_TEMP_DIR/render.out")" -eq 2 ]]

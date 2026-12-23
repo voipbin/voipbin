@@ -664,7 +664,7 @@ services:
     command: ./agent-manager
 
   ai-manager:
-    image: voipbin/bin-ai-manager@sha256:0b7238f124242aabd2b423aaf9eccdac9da8aca40522f67ea7d666020bb56c6a
+    image: voipbin/bin-ai-manager@sha256:680f43490a8c2d0a498db9b1ae1b83ff77be0c5c2e3c8ed23698d56fce2abfbf
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -715,7 +715,7 @@ services:
     command: ./ai-manager
 
   api-manager:
-    image: voipbin/bin-api-manager@sha256:3f3f87764ead0b1ba95a33337838a5cebbcb56c79d2873cd0671c647afc6474b
+    image: voipbin/bin-api-manager@sha256:b15ae991a58b306bfaac02809113686ffff52d003504d90fb5c12d66ef2e272d
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -903,7 +903,7 @@ services:
     command: ./conference-manager
 
   conversation-manager:
-    image: voipbin/bin-conversation-manager@sha256:ce59d34181c7504ccd3ca4f95982fbb3b6ec4aefbb375c64467c5c0ffd72e194
+    image: voipbin/bin-conversation-manager@sha256:110f42a69c1b6df1903d4db6be7641d9b4a095454cf1a0a07b12c4bd9b5a6f79
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1026,7 +1026,7 @@ services:
     command: ./email-manager
 
   flow-manager:
-    image: voipbin/bin-flow-manager@sha256:ac6f03dd3e27492b72bca78d3533b11086cfd8500a82a9b801dc352687073c4f
+    image: voipbin/bin-flow-manager@sha256:af9e75795204c4916739207a18d4405933612cf9e34511fd02d42978fdd0f2df
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1114,7 +1114,7 @@ services:
     command: ./interpret-manager
 
   message-manager:
-    image: voipbin/bin-message-manager@sha256:08925096d462bddae6f7c15d4e153ac2b2201a577f4710ef45dfcd0c5d4d84a5
+    image: voipbin/bin-message-manager@sha256:2761f2a9f531941675947bf1542b4ddb727ff94949ede7bce93f2e446a883572
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1824,11 +1824,12 @@ services:
 
   # webchat-manager: pure RabbitMQ-RPC + MySQL + Redis service. The user-facing
   # webchat websocket lives in api-manager, not here, so no port is published and
-  # no container_name is pinned (it ships no CLI for ops scripts to exec into).
+  # no container_name is pinned (run its CLI with
+  # `docker compose exec webchat-manager /app/bin/webchat-control`).
   # Its widgets carry a direct_hash column; the table is created by its own
   # migrations, not by another service's container.
   webchat-manager:
-    image: voipbin/bin-webchat-manager@sha256:5944561fc2889f7a64af4f549ae9c750dd0aff98648a3be65eadffb538ff7b8d
+    image: voipbin/bin-webchat-manager@sha256:27e5accf1c9ff7e5d6a1e435f12dd458cce9cc6b50bffb59b4cc0edf02c1fc25
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1852,6 +1853,10 @@ services:
       - REDIS_DATABASE=1
       - PROMETHEUS_ENDPOINT=/metrics
       - PROMETHEUS_LISTEN_ADDRESS=:2112
+      # Poppy: the issuers are below the public API address (the same value
+      # api-manager gets) and their signing keys are stored encrypted.
+      - API_PUBLIC_BASE_URL=${API_PUBLIC_BASE_URL:-https://api.voipbin.test:8443}
+      - POPPY_ENCRYPTION_KEYS=${POPPY_ENCRYPTION_KEYS:-}
     command: ./webchat-manager
 
   webhook-manager:
@@ -1899,7 +1904,7 @@ services:
   # To avoid this, install mkcert: mkcert -install && rm -rf certs/ && ./scripts/init.sh
 
   square-admin:
-    image: voipbin/square-admin@sha256:162fd9eef7b1fcda9e77f21d2f0b48373603bbf4d3a4be24e739067b54ba20ce
+    image: voipbin/square-admin@sha256:ba1433baaaabd1a559e737518c4bea61c0ff40daf8cd3329b9523388e4aa5a60
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]

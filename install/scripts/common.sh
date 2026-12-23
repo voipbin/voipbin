@@ -151,9 +151,10 @@ derive_domain_env() {
     DERIVED_DOMAIN_NAME_EXTENSION="reg.${d}"
     DERIVED_DOMAIN_NAME_TRUNK="trunk.${d}"
     # EMAIL_VERIFY_BASE_URL and API_PUBLIC_BASE_URL are byte-identical
-    # computations by design, not duplication to collapse: they feed two
-    # distinct Go services' own env vars (customer-manager and api-manager
-    # respectively), each with its own compiled-in default. Keep both lines.
+    # computations by design, not duplication to collapse: they feed distinct
+    # Go services' own env vars (customer-manager, and api-manager plus
+    # webchat-manager respectively), each with its own compiled-in default.
+    # Keep both lines.
     DERIVED_EMAIL_VERIFY_BASE_URL="https://api.${d}${api_port_suffix}"
     DERIVED_API_PUBLIC_BASE_URL="https://api.${d}${api_port_suffix}"
     DERIVED_BASE_DOMAIN="${d}"
