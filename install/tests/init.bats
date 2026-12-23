@@ -1728,7 +1728,7 @@ exit 0'
 
 # =============================================================================
 # Encryption keys for stored secrets (MCP_SECRET_ENCRYPTION_KEYS,
-# ENGINE_BASE_KEY_ENCRYPTION_KEYS, AI_CONFIG_ENCRYPTION_KEYS,
+# ENGINE_BASE_KEY_ENCRYPTION_KEYS, POPPY_ENCRYPTION_KEYS, AI_CONFIG_ENCRYPTION_KEYS,
 # EMAIL_CONFIG_ENCRYPTION_KEYS, TTS_CONFIG_ENCRYPTION_KEYS,
 # TRANSCRIBE_CONFIG_ENCRYPTION_KEYS, MESSAGE_CONFIG_ENCRYPTION_KEYS,
 # NUMBER_SECRET_ENCRYPTION_KEYS and PIPECAT_CONFIG_ENCRYPTION_KEYS):
@@ -1759,7 +1759,7 @@ exit 0'
     setup_dns() { :; }
     # A shell variable of the same name would shadow nothing in init.sh, but
     # keep the process clean so the tests only see what .env says.
-    unset MCP_SECRET_ENCRYPTION_KEYS ENGINE_BASE_KEY_ENCRYPTION_KEYS LOCAL_LLM_MODELS LOCAL_LLM_ENDPOINTS
+    unset MCP_SECRET_ENCRYPTION_KEYS ENGINE_BASE_KEY_ENCRYPTION_KEYS POPPY_ENCRYPTION_KEYS LOCAL_LLM_MODELS LOCAL_LLM_ENDPOINTS
 }
 
 # A fresh, valid single key: "1:" + base64 of 32 random bytes.
@@ -1774,7 +1774,7 @@ enc_env_value() {
 
 # enc_write_env <value>...: a minimal existing install .env (domain/mode match
 # the defaults so --yes and --force-reinit are accepted). The values go to the
-# variables of enc_names in order (MCP, ENGINE); a variable without an argument
+# variables of enc_names in order (MCP, ENGINE, POPPY); a variable without an argument
 # gets no line at all.
 enc_write_env() {
     local -a names
@@ -1790,9 +1790,9 @@ EOF
     done
 }
 
-# enc_names: the two encryption key variable names init.sh manages.
+# enc_names: the encryption key variable names init.sh manages.
 enc_names() {
-    printf '%s\n' MCP_SECRET_ENCRYPTION_KEYS ENGINE_BASE_KEY_ENCRYPTION_KEYS
+    printf '%s\n' MCP_SECRET_ENCRYPTION_KEYS ENGINE_BASE_KEY_ENCRYPTION_KEYS POPPY_ENCRYPTION_KEYS
 }
 
 # enc_new_keys <count>: sets the array ENC_KEYS to <count> fresh valid keys.
@@ -1802,7 +1802,7 @@ enc_new_keys() {
     for ((i = 0; i < $1; i++)); do ENC_KEYS+=("$(enc_new_key)"); done
 }
 
-@test "init.sh generates two different 1:<base64 32 bytes> encryption keys on a fresh install" {
+@test "init.sh generates different 1:<base64 32 bytes> encryption keys on a fresh install" {
     enc_prepare
 
     run main --yes
@@ -1816,8 +1816,8 @@ enc_new_keys() {
         [[ "$(printf '%s' "${value#1:}" | base64 -d | wc -c)" -eq 32 ]]
         seen+=("$value")
     done < <(enc_names)
-    [[ "${#seen[@]}" -eq 2 ]]
-    [[ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -eq 2 ]]
+    [[ "${#seen[@]}" -eq 3 ]]
+    [[ "$(printf '%s\n' "${seen[@]}" | sort -u | wc -l)" -eq 3 ]]
     # The .env file itself is not world readable.
     [[ "$(stat -c %a "$TEST_TEMP_DIR/.env")" == "600" ]]
 }
@@ -1839,7 +1839,7 @@ enc_new_keys() {
 
 @test "init.sh --yes overwrite keeps existing valid encryption keys (other generated values change)" {
     enc_prepare
-    enc_new_keys 2
+    enc_new_keys 3
     enc_write_env "${ENC_KEYS[@]}"
 
     run main --yes
@@ -1858,7 +1858,7 @@ enc_new_keys() {
 
 @test "init.sh --force-reinit keeps existing valid encryption keys" {
     enc_prepare
-    enc_new_keys 2
+    enc_new_keys 3
     enc_write_env "${ENC_KEYS[@]}"
 
     run main --force-reinit --yes
@@ -2057,6 +2057,39 @@ EOF
     done
 }
 
+@test "init.sh keeps a malformed POPPY key and warns that webchat-manager will refuse to start" {
+    enc_prepare
+    local mcp engine bad
+    mcp="$(enc_new_key)"; engine="$(enc_new_key)"
+    bad="$(openssl rand -base64 32)"
+
+    for flag in --yes "--force-reinit --yes"; do
+        enc_write_env "$mcp" "$engine" "$bad"
+
+        run main $flag
+
+        [[ "$status" -eq 0 ]]
+        [[ "$(enc_env_value POPPY_ENCRYPTION_KEYS)" == "$bad" ]]
+        [[ "$output" == *"POPPY_ENCRYPTION_KEYS in the existing .env"*"webchat-manager will refuse to start"* ]]
+        [[ "$output" != *"ai-manager will refuse to start"* ]]
+        [[ "$output" != *"$bad"* ]]
+    done
+}
+
+@test "init.sh generates the POPPY key when the line is empty and keeps the other keys" {
+    enc_prepare
+    local mcp engine
+    mcp="$(enc_new_key)"; engine="$(enc_new_key)"
+    enc_write_env "$mcp" "$engine" ""
+
+    run main --yes
+
+    [[ "$status" -eq 0 ]]
+    [[ "$(enc_env_value POPPY_ENCRYPTION_KEYS)" =~ ^1:[A-Za-z0-9+/]{43}=$ ]]
+    [[ "$(enc_env_value MCP_SECRET_ENCRYPTION_KEYS)" == "$mcp" ]]
+    [[ "$(enc_env_value ENGINE_BASE_KEY_ENCRYPTION_KEYS)" == "$engine" ]]
+}
+
 @test "init.sh keeps .env untouched when the operator declines the overwrite" {
     enc_prepare
     local mcp engine
@@ -2088,6 +2121,7 @@ EOF
     local tmpl="$PROJECT_ROOT/.env.template"
     grep -qx 'MCP_SECRET_ENCRYPTION_KEYS=' "$tmpl"
     grep -qx 'ENGINE_BASE_KEY_ENCRYPTION_KEYS=' "$tmpl"
+    grep -qx 'POPPY_ENCRYPTION_KEYS=' "$tmpl"
     # The services no longer read the other *_CONFIG_ENCRYPTION_KEYS variables.
     if grep -Eq '^(AI|EMAIL|TTS|TRANSCRIBE|MESSAGE|PIPECAT|BILLING)_CONFIG_ENCRYPTION_KEYS=|^NUMBER_SECRET_ENCRYPTION_KEYS=' "$tmpl"; then return 1; fi
     # The endpoints have no default: an empty value is never stored.
