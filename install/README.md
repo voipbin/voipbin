@@ -1498,10 +1498,12 @@ On a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` before any `
 ```bash
 docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "
   SELECT COUNT(*) AS live_grants FROM webchat_poppy_grants WHERE tm_revoke IS NULL AND tm_expire > UTC_TIMESTAMP(6);
-  SELECT COUNT(*) AS live_refresh_tokens FROM webchat_poppy_refresh_tokens WHERE tm_used IS NULL AND tm_expire > UTC_TIMESTAMP(6)"'
+  SELECT COUNT(*) AS live_refresh_tokens FROM webchat_poppy_refresh_tokens WHERE tm_used IS NULL AND tm_expire > UTC_TIMESTAMP(6);
+  SELECT COUNT(*) AS recent_changes FROM webchat_poppies WHERE tm_create > UTC_TIMESTAMP(6) - INTERVAL 1 HOUR
+    OR tm_update > UTC_TIMESTAMP(6) - INTERVAL 1 HOUR OR tm_delete > UTC_TIMESTAMP(6) - INTERVAL 1 HOUR"'
 ```
 
-(The tables do not exist on an install made before Poppy: there is nothing to lose.) When a count is not 0, stop the services that serve Poppy right before step 5: `docker compose stop api-manager conversation-manager webchat-manager`. The API is then down until the upgrade ends. If `update all` fails, start them again with `docker compose start api-manager conversation-manager webchat-manager`.
+(The tables do not exist on an install made before Poppy: there is nothing to lose.) The periodic domain check also writes `tm_update`, so for `recent_changes` look whether a person changed something. When a grant or refresh token is live, or a person is changing a Poppy, stop the services that serve Poppy right before step 5: `docker compose stop api-manager conversation-manager webchat-manager`. The API is then down until the upgrade ends. If `update all` fails, start them again with `docker compose start api-manager conversation-manager webchat-manager`.
 
 1. `sudo ./voipbin backup`, then `git pull --ff-only`.
 2. Copy the whole `poppy-manager` block of `docker-compose.yml.dist` into the `services` of your `docker-compose.yml`. If your file has no `x-logging` block at the top, leave out the `logging` line. Keep the two Poppy lines your `webchat-manager` may have (they are unused now and needed to go back).
@@ -1531,11 +1533,11 @@ The old `webchat_poppy*` tables stay in the database.
 **If the stack was started between step 2 and step 5** (or `update all` stopped while recreating the containers), see which `api-manager` runs:
 
 ```bash
-docker inspect -f '{{.Config.Image}}' "$(docker compose ps -q api-manager)"
+docker inspect -f '{{.Config.Image}}' "$(docker compose ps -a -q api-manager)"
 grep -o 'voipbin/bin-api-manager@sha256:[0-9a-f]*' docker-compose.yml.dist
 ```
 
-Only when the two **differ** (the old services still own the data) remove the copy and then run `update all`:
+Only when the two **differ** (the old services still own the data) remove the copy and then run `update all`. If the first command prints an error or nothing, do not drop anything.
 
 ```bash
 docker compose rm -sf poppy-manager
@@ -1543,7 +1545,7 @@ docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_
 docker exec voipbin-redis sh -c 'for p in "poppy:poppy:*" "webchat:poppy:*"; do redis-cli -n 1 --scan --pattern "$p" | xargs -r redis-cli -n 1 del; done'
 ```
 
-When they are the same, the new services already use the new tables: **do not drop them**.
+When they are the same, the new services already use the new tables: **do not drop them**. To see whether the old services wrote something after the copy, use the read-only queries of [Upgrading from a version in which both services served Poppy](https://github.com/voipbin/monorepo/blob/6eaf9be10fb3e62b33a2d9ee2360337500c7ecca/bin-poppy-manager/docs/operations.md#upgrading-from-a-version-in-which-both-services-served-poppy).
 
 ##### Going back to the release before Poppy manager
 
@@ -1603,6 +1605,8 @@ When it prints `0`, do this after `restore` and **before `voipbin start`**, whic
 ```bash
 docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS poppy_poppies, poppy_keys, poppy_grants, poppy_authorization_codes, poppy_device_codes, poppy_refresh_tokens, poppy_data_imports, poppy_schema_migrations"'
 ```
+
+**If you also go back to the previous release** (the recovery after a failed `update all`), remove the new service before you sync the previous files, or the sync stops because `docker-compose.yml` still names `poppy-manager`: run `docker compose rm -sf poppy-manager`, delete its block from `docker-compose.yml`, and make sure `webchat-manager` has the two Poppy lines of step 6 of [Going back](#going-back-to-the-release-before-poppy-manager). Do not start the stack before that.
 
 Do **not** run `scripts/poppy-rollback.sql` after restoring such a backup: it would overwrite the restored data. On this release `poppy-manager` copies the restored data again. A newer backup needs none of this. If the backup is also older than Poppy, continue with the next section.
 
