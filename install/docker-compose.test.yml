@@ -143,6 +143,8 @@ services:
     container_name: !reset null
   localtts:
     container_name: !reset null
+  poppy-manager:
+    container_name: !reset null
   webchat-manager:
     container_name: !reset null
   webhook-manager:

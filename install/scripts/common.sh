@@ -153,7 +153,7 @@ derive_domain_env() {
     # EMAIL_VERIFY_BASE_URL and API_PUBLIC_BASE_URL are byte-identical
     # computations by design, not duplication to collapse: they feed distinct
     # Go services' own env vars (customer-manager, and api-manager plus
-    # webchat-manager respectively), each with its own compiled-in default.
+    # poppy-manager respectively), each with its own compiled-in default.
     # Keep both lines.
     DERIVED_EMAIL_VERIFY_BASE_URL="https://api.${d}${api_port_suffix}"
     DERIVED_API_PUBLIC_BASE_URL="https://api.${d}${api_port_suffix}"
@@ -1547,7 +1547,9 @@ acquire_file_lock() {
 # is still found: schema_table_status also reads every table ending in
 # schema_migrations. Add it here (and extend check-schema-table-list.sh to read
 # bin-timeline-manager/migrations/mysql/embed.go) once installs without the
-# DSN no longer need to be supported.
+# DSN no longer need to be supported. poppy-manager is listed although an older
+# live compose file lacks it: 'update all' already refuses such a file (the lock
+# pins an image it never references).
 #
 # "<version-table>:<compose-service>" for every service that ships embedded
 # migrations. Plain array assignment (no declare) so that sourcing this file
@@ -1570,6 +1572,7 @@ SERVICE_SCHEMA_TABLES=(
     "number_schema_migrations:number-manager"
     "outdial_schema_migrations:outdial-manager"
     "pipecat_schema_migrations:pipecat-manager"
+    "poppy_schema_migrations:poppy-manager"
     "push_schema_migrations:push-manager"
     "queue_schema_migrations:queue-manager"
     "registrar_schema_migrations:registrar-manager"

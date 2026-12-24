@@ -77,7 +77,7 @@ This file is the one detailed document for self-hosting VoIPBin. Read it in orde
 - **Docker Engine and Docker Compose v2, version 2.24.4 or newer.** `doctor` fails below it (the stack needs Compose's `!reset` and `!override` merge tags) and the guided install stops at step 1. Check with `docker compose version`; the distribution package may be older than this.
 - **Host tools**: `curl`, `openssl` and `python3` (the `voipbin` CLI is a Python script). `dig` (package `dnsutils`) is optional and only used by the DNS checks. In internal mode with mkcert certificates, `setup-host.sh` installs mkcert with apt when it is missing.
 - **Disk space**: `doctor.sh` enforces a hard minimum of 3 GiB free and warns under 15 GiB (configurable with `DOCTOR_DISK_MIN_GB` and `DOCTOR_DISK_WARN_GB`). The check looks at the Docker root directory. Budget more over time for call recordings and database growth.
-- **Memory and CPU**: the guided install warns when the host has less than 4 GiB of memory. CPU is not checked. The stack is about 54 containers in the default internal mode (34 of VoIPBin's 35 backend Go services, the SIP and media stack with Kamailio, RTPEngine and three Asterisk instances plus their AMI/ARI proxy sidecars, MySQL, Redis, RabbitMQ, PostgreSQL, ClickHouse, CoreDNS, and the three web apps). `bin-sentinel-manager` needs a Kubernetes API and is not part of this install. A multi-core machine with a few GB of free memory works for development; a single-vCPU, 1 GB VM will not keep up.
+- **Memory and CPU**: the guided install warns when the host has less than 4 GiB of memory. CPU is not checked. The stack is about 55 containers in the default internal mode (35 of VoIPBin's 36 backend Go services, the SIP and media stack with Kamailio, RTPEngine and three Asterisk instances plus their AMI/ARI proxy sidecars, MySQL, Redis, RabbitMQ, PostgreSQL, ClickHouse, CoreDNS, and the three web apps). `bin-sentinel-manager` needs a Kubernetes API and is not part of this install. A multi-core machine with a few GB of free memory works for development; a single-vCPU, 1 GB VM will not keep up.
 - **Network access**: Docker Hub and GitHub must be reachable (the guided install warns when they are not).
 - **Free ports**: `doctor.sh` checks the ports the stack publishes (see [Network Exposure and Security](#network-exposure-and-security)) and fails when something else holds them.
 - **External mode only**: a directly routable host with separate IP addresses for the host, Kamailio and RTPEngine, a real domain and a certificate. See [External Mode (Real Domain)](#external-mode-real-domain).
@@ -127,7 +127,7 @@ Credentials are generated per install and are not shipped as defaults. Read [Net
 | RabbitMQ | Random per install, in `.env` (`RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS`) |
 | Redis | Random per install, in `.env` (`REDIS_PASSWORD`) |
 | JWT secret | Random per install, in `.env` (`JWT_KEY`) |
-| Stored-secret encryption keys (ai-manager, webchat-manager) | Random per install, in `.env` (`MCP_SECRET_ENCRYPTION_KEYS`, `ENGINE_BASE_KEY_ENCRYPTION_KEYS`, `POPPY_ENCRYPTION_KEYS`). Back up `.env`: a lost key cannot be recovered |
+| Stored-secret encryption keys (ai-manager, poppy-manager) | Random per install, in `.env` (`MCP_SECRET_ENCRYPTION_KEYS`, `ENGINE_BASE_KEY_ENCRYPTION_KEYS`, `POPPY_ENCRYPTION_KEYS`). Back up `.env`: a lost key cannot be recovered |
 | Admin account | Created by the guided install with a random password shown once |
 | Development seed account (opt-in, off by default) | see [What Gets Created](#what-gets-created) |
 
@@ -859,24 +859,24 @@ A Poppy lets the personal AI agents of your customers reach your company over th
 
 #### Public address
 
-A Poppy needs the public API address to be `https://` with a host name on port **443**, without a path. **A default install serves the API on `:8443`, so it cannot offer Poppy.** On such an address turning sign-in on still succeeds, but generating the documents is refused with `409` (`POPPY_ISSUER_UNAVAILABLE`), and nothing is served to personal agents. On such an address webchat-manager also logs one error line when it starts (`The public address of Poppy can not carry issuers, no Poppy is served`); if you do not use Poppy you can ignore it. There are two ways to get port 443:
+A Poppy needs the public API address to be `https://` with a host name on port **443**, without a path. **A default install serves the API on `:8443`, so it cannot offer Poppy.** On such an address turning sign-in on still succeeds, but generating the documents is refused with `409` (`POPPY_ISSUER_UNAVAILABLE`), and nothing is served to personal agents. On such an address poppy-manager also logs one error line when it starts (`The public address of Poppy can not carry issuers, no Poppy is served`); if you do not use Poppy you can ignore it. There are two ways to get port 443:
 
 - On a **new** install, choose the built-in [web reverse proxy](#web-reverse-proxy-port-less-urls) (external mode with your own certificate). Do not run `init.sh` again on an existing install to get it: that replaces the database passwords, and a Komodo install refuses. Use your own proxy there.
-- Put your own proxy with a trusted certificate in front of the API and set `API_PUBLIC_BASE_URL=https://<your API host>` (in `.env`; on a Komodo install in the Variable `VOIPBIN__API_PUBLIC_BASE_URL`), then run `sudo ./voipbin start` (an install made before Poppy needs [the two lines](#poppy-key-and-public-address-existing-installs) in `docker-compose.yml` first). The proxy has to connect to api-manager from a private address and send `X-Forwarded-For`; otherwise all visitors share one limit for sign-in text messages. On a host install a later `init.sh` run derives the address from the domain again and overwrites your value.
+- Put your own proxy with a trusted certificate in front of the API and set `API_PUBLIC_BASE_URL=https://<your API host>` (in `.env`; on a Komodo install in the Variable `VOIPBIN__API_PUBLIC_BASE_URL`), then run `sudo ./voipbin start` (an install made before `poppy-manager` first finishes [that upgrade](#poppy-manager-existing-installs), do not just add the service and start). The proxy has to connect to api-manager from a private address and send `X-Forwarded-For`; otherwise all visitors share one limit for sign-in text messages. On a host install a later `init.sh` run derives the address from the domain again and overwrites your value.
 
 The issuer of every Poppy is `<public API address>/poppies/<Poppy id>`. A domain serves the two documents of a Poppy either as uploaded copies or through a proxy in its web server that fetches them from your API. The proxy verifies the certificate of your API, so it needs a publicly trusted one. Copy the proxy settings from the Admin console of your install (the Publish section of the Poppy, tab "Proxy with nginx"); the example in the public API documentation names the hosted VoIPBin host, which you have to replace with your own API host. If you change the public API address or the domain of your install after publishing: for uploaded copies, download the documents and upload them again; for a proxied domain, copy the proxy settings from the Admin console again, replace the old ones in your web server and reload it (nginx looks the name up only when it starts or reloads). After a full reset you create the Poppy again and it has a new id, so changing only the API host is not enough. Agents that signed in before may have to sign in again. Behind any reverse proxy, including the built-in one, the request rate limits of the public Poppy routes are counted by the proxy's address and so are shared by all visitors; `X-Forwarded-For` only separates visitors for the sign-in text message limit. Each sign-in code is a text message that your carrier charges for.
 
 #### Signing key encryption
 
-The signing keys of the Poppy issuers are stored encrypted by webchat-manager with `POPPY_ENCRYPTION_KEYS`, in the same format as the other stored-secret keys (`<version>:<base64 of 32 random bytes>`, comma separated). `init.sh` generates it on install. An empty value lets the service start but sign-in cannot be turned on (`409` `POPPY_SIGN_IN_NOT_CONFIGURED`); a **malformed value stops webchat-manager, including the normal web chat**.
+The signing keys of the Poppy issuers are stored encrypted by poppy-manager with `POPPY_ENCRYPTION_KEYS`, in the same format as the other stored-secret keys (`<version>:<base64 of 32 random bytes>`, comma separated). `init.sh` generates it on install. An empty value lets the service start but sign-in cannot be turned on (`409` `POPPY_SIGN_IN_NOT_CONFIGURED`); a **malformed value stops poppy-manager**.
 
 **Back it up with `.env`.** Without the key the stored signing keys cannot be read: turn sign-in off and on again (or rotate the signing key) to create new ones, and signed-in agents have to sign in again.
 
 To replace the key:
 
 1. Add the new key with a higher version and keep the old one: `POPPY_ENCRYPTION_KEYS=1:<old>,2:<new>` (on a Komodo install edit the Variable `VOIPBIN__POPPY_ENCRYPTION_KEYS`), then `sudo ./voipbin start`.
-2. `docker compose exec webchat-manager /app/bin/webchat-control poppy-key reencrypt` (on a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` first). It prints how many keys use each version.
-3. Only when it reports `failed: 0` remove the old entry and run `sudo ./voipbin start` again. Keep the old key with any backup you may still restore.
+2. `docker compose exec poppy-manager /app/bin/poppy-control poppy-key reencrypt` (on a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` first). It prints how many keys use each version.
+3. Only when it reports `failed: 0` remove the old entry and run `sudo ./voipbin start` again. Keep the old key with any backup you may still restore, and as long as you may [go back to the release before Poppy manager](#going-back-to-the-release-before-poppy-manager): the old tables are encrypted with it.
 
 ### Developer's Playground
 
@@ -1224,7 +1224,7 @@ docker compose -p komodo -f komodo/docker-compose.yml --env-file komodo/versions
 sudo systemctl restart periphery
 ```
 
-If the Komodo database was lost, remove `komodo/.adopted` and run `sudo ./voipbin komodo setup`: it rebuilds the Variables from `.env.komodo`. `POPPY_ENCRYPTION_KEYS` is one of the required Variables, so before you do that your `docker-compose.yml` has to pass it to webchat-manager (see [Poppy key and public address](#poppy-key-and-public-address-existing-installs)) and `.env.komodo` has to hold its value; put it in `.env.komodo`, not in `.env`. An install that already used the key has both: do not create a new one, or the stored signing keys cannot be read.
+If the Komodo database was lost, remove `komodo/.adopted` and run `sudo ./voipbin komodo setup`: it rebuilds the Variables from `.env.komodo`. `POPPY_ENCRYPTION_KEYS` is one of the required Variables, so before you do that your `docker-compose.yml` has to pass it to poppy-manager (see [Poppy manager](#poppy-manager-existing-installs)) and `.env.komodo` has to hold its value; put it in `.env.komodo`, not in `.env`. An install that already used the key has both: do not create a new one, or the stored signing keys cannot be read.
 
 **Existing installs are not migrated.** An install made before Komodo was added, or one set up with `init.sh` and `start.sh` only, keeps running the host `docker compose` directly; `update all` does not add Komodo. `komodo setup` refuses to run (exit code 2) on a host that already has the stack's containers, its database volume or the install marker and no Komodo files, or when docker cannot be queried. `doctor` shows a warning line for an install without Komodo.
 
@@ -1240,7 +1240,7 @@ sudo ./voipbin restore                   # list the available backups
 sudo ./voipbin restore <timestamp> --force
 ```
 
-**Restoring a backup taken before an upgrade that added Poppy?** Follow [Restoring a backup taken before Poppy](#restoring-a-backup-taken-before-poppy) before `voipbin start`.
+**Restoring a backup made before `poppy-manager`, or before Poppy?** Follow [Restoring a backup made before Poppy manager](#restoring-a-backup-made-before-poppy-manager) and, for a backup older than Poppy, [Restoring a backup taken before Poppy](#restoring-a-backup-taken-before-poppy), before `voipbin start`.
 
 `backup` dumps MySQL (all databases), archives the recording volumes and copies `.env`, `certs/` and `versions.lock` (plus the Komodo parts on a Komodo install). It runs while the services are up. **A backup holds your `.env` secrets in plain text**; copy it off the host. `restore` is destructive: it needs `--force` and all services stopped except `db` and `redis`, overwrites current data and flushes Redis afterwards. `rollback` is a different thing (image override history, unpinned repositories only); use `restore` for data.
 
@@ -1487,21 +1487,29 @@ An install deployed through Komodo keeps this value as a Komodo Variable instead
 Variable `VOIPBIN__REDIS_PASSWORD` (mark it secret, a random value of 64 hex characters) in the Komodo
 UI, do step 3, run `sudo ./voipbin komodo setup` so the stack environment lists it, then `sudo ./voipbin start`.
 
-#### Poppy key and public address (existing installs)
+#### Poppy manager (existing installs)
 
-webchat-manager needs two environment lines that your `docker-compose.yml` does not have yet. Apply this **before you use Poppy**. If you skip it the service starts, turning sign-in on answers `409`, and the Poppy documents are generated with the address of the hosted VoIPBin service instead of your own.
+Poppy is now served by its own service, `poppy-manager`. **Every existing install has to add it to `docker-compose.yml` before the next `update all`, also when you do not use Poppy**: the version lock pins its image, so without the service `update all` stops at the image sync (`versions.lock pins voipbin/bin-poppy-manager, which docker-compose.yml never references`) and changes no container.
 
-Add these lines to the `environment` list of `webchat-manager`, as in `docker-compose.yml.dist`:
+On a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` before any `docker compose` command here or in the restore sections below.
 
-```yaml
-      - API_PUBLIC_BASE_URL=${API_PUBLIC_BASE_URL:-https://api.voipbin.test:8443}
-      - POPPY_ENCRYPTION_KEYS=${POPPY_ENCRYPTION_KEYS:-}
+After `git pull`, and until the service is added, `doctor` and the start check report `poppy-manager` as not applied. That is expected: follow the steps below. To restore a backup, see [Restoring a backup made before Poppy manager](#restoring-a-backup-made-before-poppy-manager).
+
+**If agents are signed in to a Poppy now**, a change they make while the containers are replaced can be lost. Check first:
+
+```bash
+docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "
+  SELECT COUNT(*) AS live_grants FROM webchat_poppy_grants WHERE tm_revoke IS NULL AND tm_expire > UTC_TIMESTAMP(6);
+  SELECT COUNT(*) AS live_refresh_tokens FROM webchat_poppy_refresh_tokens WHERE tm_used IS NULL AND tm_expire > UTC_TIMESTAMP(6);
+  SELECT COUNT(*) AS recent_changes FROM webchat_poppies WHERE tm_create > UTC_TIMESTAMP(6) - INTERVAL 1 HOUR
+    OR tm_update > UTC_TIMESTAMP(6) - INTERVAL 1 HOUR OR tm_delete > UTC_TIMESTAMP(6) - INTERVAL 1 HOUR"'
 ```
 
-**Install that runs `docker compose` on the host:**
+(The tables do not exist on an install made before Poppy: there is nothing to lose.) The periodic domain check also writes `tm_update`, so for `recent_changes` look whether a person changed something. When a grant or refresh token is live, or a person is changing a Poppy, stop the services that serve Poppy right before step 5: `docker compose stop api-manager conversation-manager webchat-manager`. The API is then down until the upgrade ends. If `update all` fails, start them again with `docker compose start api-manager conversation-manager webchat-manager`.
 
 1. `sudo ./voipbin backup`, then `git pull --ff-only`.
-2. Add the key to `.env` unless it already has a value. Do **not** run `init.sh --yes` or `--force-reinit` for this: they also regenerate the database passwords. The value is not printed:
+2. Copy the whole `poppy-manager` block of `docker-compose.yml.dist` into the `services` of your `docker-compose.yml`. If your file has no `x-logging` block at the top, leave out the `logging` line. Keep the two Poppy lines your `webchat-manager` may have (they are unused now and needed to go back).
+3. Make sure the key that encrypts the Poppy signing keys exists. On a host install the value is added to `.env` only when it is missing, and is not printed. Do **not** run `init.sh --yes` or `--force-reinit` for this: they also regenerate the database passwords.
 
    ```bash
    if ! grep -Eq '^POPPY_ENCRYPTION_KEYS=.+' .env; then
@@ -1510,19 +1518,99 @@ Add these lines to the `environment` list of `webchat-manager`, as in `docker-co
    fi
    ```
 
-3. Add the two lines to `docker-compose.yml`.
-4. `sudo ./voipbin update all`, then `sudo ./voipbin start`.
+   On a Komodo install add the Variable `VOIPBIN__POPPY_ENCRYPTION_KEYS` in the Komodo UI if it is not there, marked secret, with the value `1:` followed by the output of `openssl rand -base64 32`.
+4. Komodo install only: `sudo ./voipbin komodo setup`.
+5. `sudo ./voipbin update all`, right away. **Do not run `voipbin start` or `docker compose up` between step 2 and this one**: the new service would copy the Poppy data while the old services still serve it, and it copies only once.
+6. Check that the data was copied. There has to be one row named `webchat`:
 
-**Komodo install:**
+   ```bash
+   docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "SELECT name, tm_complete FROM poppy_data_imports"'
+   docker compose logs poppy-manager | grep -E 'Poppy data|signing keys'
+   ```
 
-1. `sudo ./voipbin backup`, then `git pull --ff-only`.
-2. In the Komodo UI add the Variable `VOIPBIN__POPPY_ENCRYPTION_KEYS`, mark it secret, with the value `1:` followed by the output of `openssl rand -base64 32`.
-3. Add the two lines to `docker-compose.yml`.
-4. `sudo ./voipbin komodo setup` (so the stack environment lists the key), `sudo ./voipbin update all`, then `sudo ./voipbin start`.
+   Until the copy is done Poppy requests are answered with `503`, and neither `update all` nor `doctor` reports it: the `poppy-manager` log says why. `Checked the signing keys.` has to show `failed` 0.
 
-`sudo ./voipbin env check` no longer reports `POPPY_ENCRYPTION_KEYS` as missing when the value is in place. Poppy also needs the public address on port 443, see [Poppy](#poppy-personal-agent-sign-in).
+The old `webchat_poppy*` tables stay in the database.
 
-If you stopped an earlier `sudo ./voipbin install` before it finished and continue with `install --resume`, add the two lines to `docker-compose.yml` and the key to `.env` (not to `.env.komodo`) first; the resume does not report that they are missing.
+**If the stack was started between step 2 and step 5** (or `update all` stopped while recreating the containers), see which `api-manager` runs:
+
+```bash
+docker inspect -f '{{.Config.Image}}' "$(docker compose ps -a -q api-manager)"
+grep -o 'voipbin/bin-api-manager@sha256:[0-9a-f]*' docker-compose.yml.dist
+```
+
+Only when the two **differ** (the old services still own the data) remove the copy and then run `update all`. If the first command prints an error or nothing, do not drop anything.
+
+```bash
+docker compose rm -sf poppy-manager
+docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS poppy_poppies, poppy_keys, poppy_grants, poppy_authorization_codes, poppy_device_codes, poppy_refresh_tokens, poppy_data_imports, poppy_schema_migrations"'
+docker exec voipbin-redis sh -c 'for p in "poppy:poppy:*" "webchat:poppy:*"; do redis-cli -n 1 --scan --pattern "$p" | xargs -r redis-cli -n 1 del; done'
+```
+
+When they are the same, the new services already use the new tables: **do not drop them**. To see whether the old services wrote something after the copy, use the read-only queries of [Upgrading from a version in which both services served Poppy](https://github.com/voipbin/monorepo/blob/6eaf9be10fb3e62b33a2d9ee2360337500c7ecca/bin-poppy-manager/docs/operations.md#upgrading-from-a-version-in-which-both-services-served-poppy).
+
+##### Going back to the release before Poppy manager
+
+These steps return to the release just before this one and keep what changed in Poppy since the upgrade. To go further back, [restore the backup](#restoring-a-backup-made-before-poppy-manager) you made before upgrading. They need the old `webchat_poppy*` tables, so they are not possible after [dropping them](#dropping-the-old-poppy-tables).
+
+1. `sudo ./voipbin backup`.
+2. `docker compose rm -sf poppy-manager`.
+3. Check for the copy marker: `docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "SELECT name FROM poppy_data_imports"'`. When it shows `webchat`, move the data back. Run it exactly like this, so that it stops at the first error:
+
+   ```bash
+   docker exec -i voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager' < scripts/poppy-rollback.sql
+   ```
+
+   Without the marker the copy never happened and the old tables are current: skip the script.
+4. Clear the cached Poppies:
+
+   ```bash
+   docker exec voipbin-redis sh -c 'for p in "poppy:poppy:*" "webchat:poppy:*"; do redis-cli -n 1 --scan --pattern "$p" | xargs -r redis-cli -n 1 del; done'
+   ```
+
+5. Take the previous files (run in `install/`):
+
+   ```bash
+   previous="$(git log --reverse --format=%H -S'voipbin/bin-poppy-manager' -- versions.lock.dist | head -n 1)^"
+   git checkout "$previous" -- docker-compose.yml.dist versions.lock.dist scripts/
+   ```
+
+6. Remove the `poppy-manager` block from `docker-compose.yml`, and make sure the `environment` list of `webchat-manager` has these two lines:
+
+   ```yaml
+         - API_PUBLIC_BASE_URL=${API_PUBLIC_BASE_URL:-https://api.voipbin.test:8443}
+         - POPPY_ENCRYPTION_KEYS=${POPPY_ENCRYPTION_KEYS:-}
+   ```
+
+7. `COMPOSE_FILE="$PWD/docker-compose.yml" bash scripts/sync-compose-images.sh`, then `sudo ./voipbin start`.
+
+Before you upgrade again, undo step 5 with `git checkout HEAD -- docker-compose.yml.dist versions.lock.dist scripts/` and follow the upgrade steps above; the data is copied again.
+
+##### Dropping the old Poppy tables
+
+Optional. Only after the copy marker exists, the signing key check shows `failed` 0, the row counts logged by the copy match the old tables (or you can explain the difference) and you have a backup. **After this you cannot go back to the previous release.**
+
+```bash
+docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE webchat_poppy_refresh_tokens, webchat_poppy_device_codes, webchat_poppy_authorization_codes, webchat_poppy_grants, webchat_poppy_keys, webchat_poppies"'
+```
+
+#### Restoring a backup made before Poppy manager
+
+`restore` does not remove tables that are not in the backup, so the newer Poppy tables and their copy marker would stay and the restored data would be ignored. Check the backup:
+
+```bash
+sudo zgrep -c 'CREATE TABLE `poppy_data_imports`' backups/<timestamp>/mysql.sql.gz
+```
+
+When it prints `0`, do this after `restore` has printed `Restore complete` (it refuses while services other than `db` and `redis` run; do not drop anything then) and **before `voipbin start`**, whichever release you run afterwards (also in the recovery after a failed `update all`):
+
+```bash
+docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS poppy_poppies, poppy_keys, poppy_grants, poppy_authorization_codes, poppy_device_codes, poppy_refresh_tokens, poppy_data_imports, poppy_schema_migrations"'
+```
+
+**If you also go back to the previous release** (the recovery after a failed `update all`), remove the new service before you sync the previous files, or the sync stops because `docker-compose.yml` still names `poppy-manager`: run `docker compose rm -sf poppy-manager`, delete its block from `docker-compose.yml`, and make sure `webchat-manager` has the two Poppy lines of step 6 of [Going back](#going-back-to-the-release-before-poppy-manager). Do not start the stack before that.
+
+Do **not** run `scripts/poppy-rollback.sql` after restoring such a backup: it would overwrite the restored data. On this release `poppy-manager` copies the restored data again. A newer backup needs none of this. If the backup is also older than Poppy, continue with the next section.
 
 #### Restoring a backup taken before Poppy
 
@@ -1827,7 +1915,7 @@ The services read their provider keys from their container environment. You ente
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_STATUS_CALLBACK_URL` | message-manager (all three), number-manager (the first two) | Twilio. `TWILIO_STATUS_CALLBACK_URL` is the public URL Twilio posts message delivery reports to, for example `https://<hook-host>/v1.0/messages/twilio` |
 | `FCM_SERVICE_ACCOUNT_FILE` | push-manager | Host path of a Firebase service account JSON file, for push notifications. Empty: push-manager runs and reports push as not configured. The file must exist: a path that does not exist makes Docker create a directory there |
 
-`MCP_SECRET_ENCRYPTION_KEYS` and `ENGINE_BASE_KEY_ENCRYPTION_KEYS` are not provider keys: they encrypt the MCP server secrets and the keys customers store for their own LLM endpoints inside ai-manager. `init.sh` generates them and keeps the values already in `.env`. A malformed value stops ai-manager from starting; an empty one lets it start with a warning, but those secrets then cannot be saved. A lost key cannot be recovered. The format is `<version>:<base64 of 32 random bytes>`, comma separated for several versions. To create one by hand: `printf '1:%s\n' "$(openssl rand -base64 32)"`. To rotate, add an entry with a higher version to the list (`1:<key1>,2:<key2>`): new data is encrypted with the highest version, and the older versions stay in the list so that what was stored under them can still be read. `POPPY_ENCRYPTION_KEYS` of webchat-manager has the same format and is described in [Poppy](#poppy-personal-agent-sign-in).
+`MCP_SECRET_ENCRYPTION_KEYS` and `ENGINE_BASE_KEY_ENCRYPTION_KEYS` are not provider keys: they encrypt the MCP server secrets and the keys customers store for their own LLM endpoints inside ai-manager. `init.sh` generates them and keeps the values already in `.env`. A malformed value stops ai-manager from starting; an empty one lets it start with a warning, but those secrets then cannot be saved. A lost key cannot be recovered. The format is `<version>:<base64 of 32 random bytes>`, comma separated for several versions. To create one by hand: `printf '1:%s\n' "$(openssl rand -base64 32)"`. To rotate, add an entry with a higher version to the list (`1:<key1>,2:<key2>`): new data is encrypted with the highest version, and the older versions stay in the list so that what was stored under them can still be read. `POPPY_ENCRYPTION_KEYS` of poppy-manager has the same format and is described in [Poppy](#poppy-personal-agent-sign-in).
 
 `sudo ./voipbin status` shows each optional provider key as `set` (a value is in `.env`) or `empty` (never the value). A pair such as `AWS_ACCESS_KEY` with `AWS_SECRET_KEY` is `set` only when both are in `.env`.
 
@@ -1940,7 +2028,7 @@ VoIPBin Install orchestrates a microservices architecture with four core layers:
 | **AI Engine** | Pipecat, AI Manager, Transcribe, TTS | Voice AI agents, real-time STT/TTS, LLM integration |
 | **SIP Edge** | Kamailio, RTPEngine | SIP signaling proxy, RTP media relay, NAT traversal |
 | **Media Servers** | Asterisk (Call, Registrar, Conference) | Call handling, SIP registration, conferencing |
-| **API & Managers** | 34 backend Go services | REST API, call routing, billing, workflows |
+| **API & Managers** | 35 backend Go services | REST API, call routing, billing, workflows |
 
 #### Technology Stack
 
@@ -2054,6 +2142,7 @@ All managers connect to MySQL, Redis, and RabbitMQ.
 | `transcribe-manager` | (none) | Speech-to-text |
 | `transfer-manager` | voipbin-transfer-mgr | Transfers |
 | `tts-manager` (and `tts-manager-http`) | voipbin-tts-mgr | Text-to-speech |
+| `poppy-manager` | (none) | Poppy configurations, signing keys and agent sign-in |
 | `webchat-manager` | (none) | Webchat widgets and sessions (the user-facing websocket lives in api-manager) |
 | `webhook-manager` | voipbin-webhook-mgr | Outgoing webhooks |
 
@@ -2084,7 +2173,7 @@ All managers connect to MySQL, Redis, and RabbitMQ.
 | `RTPENGINE_EXTERNAL_IP` | Auto-generated | RTPEngine's dedicated IP |
 | `EXTERNAL_IP_PINNED` | `false` | `true` when the two addresses above were given with `--kamailio-ip` and `--rtpengine-ip` |
 | `RTPENGINE_PORT_MIN`, `RTPENGINE_PORT_MAX` | `20000`, `30000` | RTP port range |
-| `API_PUBLIC_BASE_URL` | derived from `BASE_DOMAIN` | Public base URL of the API: api-manager builds absolute URLs for external clients with it and webchat-manager puts the [Poppy](#poppy-personal-agent-sign-in) issuers below it |
+| `API_PUBLIC_BASE_URL` | derived from `BASE_DOMAIN` | Public base URL of the API: api-manager builds absolute URLs for external clients with it and poppy-manager puts the [Poppy](#poppy-personal-agent-sign-in) issuers below it |
 | `EMAIL_VERIFY_BASE_URL` | derived from `BASE_DOMAIN` | Base URL in the verification email links |
 | `WEB_REVERSE_PROXY` | `false` | Caddy reverse proxy for api, admin, meet and talk |
 | `SQUARE_BIND_ADDR` | `0.0.0.0` | Bind address of ports 3003 to 3005 (`127.0.0.1` with the reverse proxy) |

@@ -125,6 +125,9 @@ _b1_txt = _out.getvalue().lower()
 check("B1 refusal message names the pinned/versions.lock guard",
       ("pinned" in _b1_txt) or ("versions.lock" in _b1_txt), _b1_txt[:200])
 
+HINT = "Poppy manager (existing installs)"
+check("B1b refusal points at the Poppy manager steps", HINT in _out.getvalue(), _out.getvalue()[-200:])
+
 # ---------------- B2: update all --check = no changes ----------------
 calls.clear()
 execv_calls.clear()
@@ -291,6 +294,8 @@ check("C1b the pinned flow has no provider key step: no UPDATE_RESULT keys field
       "keys=" not in out and "Step 4b" not in out and "stage=keys" not in out and "provider key" not in out, out[-300:])
 c, out, _ = resumed({"sync-compose-images": 1})
 check("C2 sync failure -> 13", rc_of(c) == 13 and "stage=sync" in out, str(rc_of(c)))
+check("C2a sync failure says how to add a missing service block and not to start in between",
+      "docker-compose.yml.dist" in out and "do not run 'start'" in out, out[-600:])
 os.rename(SYNC_SCRIPT, SYNC_SCRIPT + ".x")
 c, out, _ = resumed({})
 check("C2b missing sync script -> 13", rc_of(c) == 13, str(rc_of(c)))
@@ -299,14 +304,17 @@ c, out, _ = resumed({"compose pull": 1})
 check("C3 compose pull failure -> 14", rc_of(c) == 14, str(rc_of(c)))
 c, out, _ = resumed({"migrate.sh": 1})
 check("C4 migrate failure -> 15", rc_of(c) == 15, str(rc_of(c)))
+check("C4a migrate recovery points at the Poppy manager steps", HINT in out, out[-200:])
 os.rename(MIGRATE, MIGRATE + ".x")
 c, out, _ = resumed({})
 check("C4b missing migrate.sh -> 15", rc_of(c) == 15, str(rc_of(c)))
 os.rename(MIGRATE + ".x", MIGRATE)
 c, out, _ = resumed({"up -d": 1})
 check("C5 up -d failure -> 16", rc_of(c) == 16 and "UPDATE_RESULT rc=16 stage=up" in out, str(rc_of(c)))
+check("C5a up recovery points at the Poppy manager steps", HINT in out, out[-200:])
 c, out, _ = resumed({}, verify=False, verify_rc=0)
 check("C6 verify False with no recorded code -> derived 17 (never success)", rc_of(c) == 17, str(rc_of(c)))
+check("C6a verify recovery points at the Poppy manager steps", HINT in out, out[-200:])
 c, out, _ = resumed({}, verify=False, verify_rc=18)
 check("C6b verify rc 18 passes through", rc_of(c) == 18, str(rc_of(c)))
 c, out, _ = resumed({}, verify=False, verify_rc=19)

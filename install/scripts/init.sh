@@ -590,7 +590,7 @@ generate_random_key_short() {
 # --- Encryption keys for stored secrets ----------------------------------------
 # MCP_SECRET_ENCRYPTION_KEYS and ENGINE_BASE_KEY_ENCRYPTION_KEYS (ai-manager)
 # protect the MCP secrets and the engine keys that ai-manager stores in the
-# database, and POPPY_ENCRYPTION_KEYS (webchat-manager) protects the Poppy
+# database, and POPPY_ENCRYPTION_KEYS (poppy-manager) protects the Poppy
 # issuer signing keys it stores there. The provider keys of the other services are not stored: the
 # services read them from their container environment (see .env.template).
 # Each is a comma separated list of <version>:<base64 of 32 bytes>; the highest
@@ -632,7 +632,7 @@ is_valid_encryption_keys() {
 #   - missing or empty: a new "1:<base64 32 random bytes>"
 #   - anything else: kept as it is and a warning printed. ai-manager refuses to
 #     start on a malformed MCP_SECRET_ENCRYPTION_KEYS or
-#     ENGINE_BASE_KEY_ENCRYPTION_KEYS, webchat-manager on a malformed
+#     ENGINE_BASE_KEY_ENCRYPTION_KEYS, poppy-manager on a malformed
 #     POPPY_ENCRYPTION_KEYS. The operator must fix it; overwriting it
 #     could destroy a key they still need. A value with shell metacharacters is
 #     single-quoted because start.sh sources .env; one containing a single quote
@@ -640,7 +640,7 @@ is_valid_encryption_keys() {
 resolve_encryption_key() {
     local _rek_name="$1" _rek_cur _rek_item _rek_out _rek_joined=""
     local _rek_service="ai-manager"
-    [[ "$_rek_name" == "POPPY_ENCRYPTION_KEYS" ]] && _rek_service="webchat-manager"
+    [[ "$_rek_name" == "POPPY_ENCRYPTION_KEYS" ]] && _rek_service="poppy-manager"
     local -a _rek_items=()
     _REK_RESULT=""
     _rek_cur="$(get_env_var "$ENV_FILE" "$_rek_name")"
@@ -1143,7 +1143,7 @@ AWS_SECRET_KEY=
 # ==============================================================================
 JWT_KEY=$JWT_KEY
 MYSQL_ROOT_PASSWORD=$MYSQL_ROOT_PASSWORD
-# Encryption keys for the secrets ai-manager and webchat-manager store in the
+# Encryption keys for the secrets ai-manager and poppy-manager store in the
 # database. Generated once and reused when init.sh is re-run. Back up this file:
 # a lost key cannot be recovered and the secrets stored under it become
 # unreadable.
