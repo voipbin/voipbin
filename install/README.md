@@ -1602,7 +1602,7 @@ docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_
 sudo zgrep -c 'CREATE TABLE `poppy_data_imports`' backups/<timestamp>/mysql.sql.gz
 ```
 
-When it prints `0`, do this after `restore` and **before `voipbin start`**, whichever release you run afterwards (also in the recovery after a failed `update all`):
+When it prints `0`, do this after `restore` has printed `Restore complete` (it refuses while services other than `db` and `redis` run; do not drop anything then) and **before `voipbin start`**, whichever release you run afterwards (also in the recovery after a failed `update all`):
 
 ```bash
 docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS poppy_poppies, poppy_keys, poppy_grants, poppy_authorization_codes, poppy_device_codes, poppy_refresh_tokens, poppy_data_imports, poppy_schema_migrations"'
