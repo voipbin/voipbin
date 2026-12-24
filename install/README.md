@@ -862,7 +862,7 @@ A Poppy lets the personal AI agents of your customers reach your company over th
 A Poppy needs the public API address to be `https://` with a host name on port **443**, without a path. **A default install serves the API on `:8443`, so it cannot offer Poppy.** On such an address turning sign-in on still succeeds, but generating the documents is refused with `409` (`POPPY_ISSUER_UNAVAILABLE`), and nothing is served to personal agents. On such an address poppy-manager also logs one error line when it starts (`The public address of Poppy can not carry issuers, no Poppy is served`); if you do not use Poppy you can ignore it. There are two ways to get port 443:
 
 - On a **new** install, choose the built-in [web reverse proxy](#web-reverse-proxy-port-less-urls) (external mode with your own certificate). Do not run `init.sh` again on an existing install to get it: that replaces the database passwords, and a Komodo install refuses. Use your own proxy there.
-- Put your own proxy with a trusted certificate in front of the API and set `API_PUBLIC_BASE_URL=https://<your API host>` (in `.env`; on a Komodo install in the Variable `VOIPBIN__API_PUBLIC_BASE_URL`), then run `sudo ./voipbin start` (an install made before `poppy-manager` needs [that service](#poppy-manager-existing-installs) in `docker-compose.yml` first). The proxy has to connect to api-manager from a private address and send `X-Forwarded-For`; otherwise all visitors share one limit for sign-in text messages. On a host install a later `init.sh` run derives the address from the domain again and overwrites your value.
+- Put your own proxy with a trusted certificate in front of the API and set `API_PUBLIC_BASE_URL=https://<your API host>` (in `.env`; on a Komodo install in the Variable `VOIPBIN__API_PUBLIC_BASE_URL`), then run `sudo ./voipbin start` (an install made before `poppy-manager` first finishes [that upgrade](#poppy-manager-existing-installs), do not just add the service and start). The proxy has to connect to api-manager from a private address and send `X-Forwarded-For`; otherwise all visitors share one limit for sign-in text messages. On a host install a later `init.sh` run derives the address from the domain again and overwrites your value.
 
 The issuer of every Poppy is `<public API address>/poppies/<Poppy id>`. A domain serves the two documents of a Poppy either as uploaded copies or through a proxy in its web server that fetches them from your API. The proxy verifies the certificate of your API, so it needs a publicly trusted one. Copy the proxy settings from the Admin console of your install (the Publish section of the Poppy, tab "Proxy with nginx"); the example in the public API documentation names the hosted VoIPBin host, which you have to replace with your own API host. If you change the public API address or the domain of your install after publishing: for uploaded copies, download the documents and upload them again; for a proxied domain, copy the proxy settings from the Admin console again, replace the old ones in your web server and reload it (nginx looks the name up only when it starts or reloads). After a full reset you create the Poppy again and it has a new id, so changing only the API host is not enough. Agents that signed in before may have to sign in again. Behind any reverse proxy, including the built-in one, the request rate limits of the public Poppy routes are counted by the proxy's address and so are shared by all visitors; `X-Forwarded-For` only separates visitors for the sign-in text message limit. Each sign-in code is a text message that your carrier charges for.
 
@@ -1491,7 +1491,9 @@ UI, do step 3, run `sudo ./voipbin komodo setup` so the stack environment lists 
 
 Poppy is now served by its own service, `poppy-manager`. **Every existing install has to add it to `docker-compose.yml` before the next `update all`, also when you do not use Poppy**: the version lock pins its image, so without the service `update all` stops at the image sync (`versions.lock pins voipbin/bin-poppy-manager, which docker-compose.yml never references`) and changes no container.
 
-On a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` before any `docker compose` command in this section.
+On a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` before any `docker compose` command here or in the restore sections below.
+
+After `git pull`, and until the service is added, `doctor` and the start check report `poppy-manager` as not applied. That is expected: follow the steps below. To restore a backup, see [Restoring a backup made before Poppy manager](#restoring-a-backup-made-before-poppy-manager).
 
 **If agents are signed in to a Poppy now**, a change they make while the containers are replaced can be lost. Check first:
 
@@ -1549,7 +1551,7 @@ When they are the same, the new services already use the new tables: **do not dr
 
 ##### Going back to the release before Poppy manager
 
-These steps return to the release just before this one and keep what changed in Poppy since the upgrade. To go further back, restore the backup you made before upgrading. They need the old `webchat_poppy*` tables, so they are not possible after [dropping them](#dropping-the-old-poppy-tables).
+These steps return to the release just before this one and keep what changed in Poppy since the upgrade. To go further back, [restore the backup](#restoring-a-backup-made-before-poppy-manager) you made before upgrading. They need the old `webchat_poppy*` tables, so they are not possible after [dropping them](#dropping-the-old-poppy-tables).
 
 1. `sudo ./voipbin backup`.
 2. `docker compose rm -sf poppy-manager`.
