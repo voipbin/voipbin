@@ -4,12 +4,12 @@
   "target_commit": "fce50d645ffd54b2c96e45da685e71a031fa44ef",
   "target_commit_desc": "Webchat message flow after session flow (2026-12-21)",
   "dbscheme_monorepo_commit": "fce50d645ffd54b2c96e45da685e71a031fa44ef",
-  "generated": "2026-12-23T03:38:49.961850Z",
+  "generated": "2026-12-24T02:45:23.606943Z",
   "generated_by": "scripts/generate-versions-lock.sh and scripts/bump-image-digest.sh",
   "images": {
     "voipbin/bin-agent-manager": "sha256:9f4a944f722cee59f20f4d45548cd2e96585d03ff6dc834bb9637ecdc4886418",
     "voipbin/bin-ai-manager": "sha256:680f43490a8c2d0a498db9b1ae1b83ff77be0c5c2e3c8ed23698d56fce2abfbf",
-    "voipbin/bin-api-manager": "sha256:b15ae991a58b306bfaac02809113686ffff52d003504d90fb5c12d66ef2e272d",
+    "voipbin/bin-api-manager": "sha256:972359080e29db87fee3adc59933ebf87613601ab54b4df04654edbd4172b66a",
     "voipbin/bin-billing-manager": "sha256:e95fcb056660586d306eb374435ac499fc9b076a20a7628f99d68b90013200c8",
     "voipbin/bin-call-manager": "sha256:62a789904cdf042c50a61c3428a27c83efc727c4c62c0ba026f0df29a968797a",
     "voipbin/bin-campaign-manager": "sha256:8674e7070365b173e362deefab352b2e89fe3eb6fe4e0ffb59acb0b1eb228fd1",
@@ -42,9 +42,9 @@
     "voipbin/bin-transfer-manager": "sha256:94d6372aa935ab1fa84fc4be1ddd3e859f8373e12490f1ef3662ccf08d95d90f",
     "voipbin/bin-tts-localtts": "sha256:d97840adf8c767cfd80093cfaf00553803660cbd4807e3b98fcce1ef3d9f06e1",
     "voipbin/bin-tts-manager": "sha256:0a0fea50a4b465c76d10ca7712f49232ab0fa1bb1565e566186d45e68044bd36",
-    "voipbin/bin-webchat-manager": "sha256:27e5accf1c9ff7e5d6a1e435f12dd458cce9cc6b50bffb59b4cc0edf02c1fc25",
+    "voipbin/bin-webchat-manager": "sha256:53fd02c2916071f250874883aa77963d177d423a5af76e1129c7464fc83be2ae",
     "voipbin/bin-webhook-manager": "sha256:85dc89f352035b4bdfa87b49d4b4b8ff888375795692e775df2a23a6c3364748",
-    "voipbin/square-admin": "sha256:ba1433baaaabd1a559e737518c4bea61c0ff40daf8cd3329b9523388e4aa5a60",
+    "voipbin/square-admin": "sha256:8ee74765234b2edc5b403c8e4bfbe32922a3236cb202fd9993eb64e95d4e8ed2",
     "voipbin/square-meet": "sha256:58bcd783ec1f1ff860f8dc73295223a47588e17324f3e1c70adc979d485999ad",
     "voipbin/square-talk": "sha256:3bb0cf67a742b12cac239137c23ddfbd2947a33ed7859445ab88274298adb32b",
     "voipbin/voip-asterisk-call": "sha256:059fb5f66da5e3bcb927e46d12b1776fbb6082c8cf0f733bb6c90830d9358101",
@@ -58,7 +58,7 @@
   "image_source_tags": {
     "voipbin/bin-agent-manager": "722d3c48a3529532d97d711d95d28bc1477ff8b1",
     "voipbin/bin-ai-manager": "9d706f2126e9b743c9e4484102ea31f3669397ce",
-    "voipbin/bin-api-manager": "50303bed23f9fbfad5fe5a290b5280a8035ca3a4",
+    "voipbin/bin-api-manager": "0cff0c4603ed89a9088bd792c9c538c6299f5a5c",
     "voipbin/bin-billing-manager": "722d3c48a3529532d97d711d95d28bc1477ff8b1",
     "voipbin/bin-call-manager": "722d3c48a3529532d97d711d95d28bc1477ff8b1",
     "voipbin/bin-campaign-manager": "722d3c48a3529532d97d711d95d28bc1477ff8b1",
@@ -91,9 +91,9 @@
     "voipbin/bin-transfer-manager": "722d3c48a3529532d97d711d95d28bc1477ff8b1",
     "voipbin/bin-tts-localtts": "1.0.0",
     "voipbin/bin-tts-manager": "722d3c48a3529532d97d711d95d28bc1477ff8b1",
-    "voipbin/bin-webchat-manager": "50303bed23f9fbfad5fe5a290b5280a8035ca3a4",
+    "voipbin/bin-webchat-manager": "0cff0c4603ed89a9088bd792c9c538c6299f5a5c",
     "voipbin/bin-webhook-manager": "722d3c48a3529532d97d711d95d28bc1477ff8b1",
-    "voipbin/square-admin": "b7946dd02f1655cb69ff70d85a7f8ef2c0bedc86",
+    "voipbin/square-admin": "e883d4398abe00fe6ef538f04dcda099d0516876",
     "voipbin/square-meet": "839e4832b72c4640eb9e90392dfffcf1811e6482",
     "voipbin/square-talk": "94247c89cf8c47a3021b8d1e0ac6e0bcf300951c",
     "voipbin/voip-asterisk-call": "a21b1798cee3b879662ebf3e5389b33eecdee27e",
@@ -106,7 +106,7 @@
   },
   "note_separate_repos": [
     "square-*",
-    "square-admin and voip-* (asterisk/kamailio/rtpengine) are not built from a monorepo service directory, so generate-versions-lock.sh does not resolve them and keeps their current pins. Updated 2026-12-22 with scripts/bump-image-digest.sh, one image at a time: voip-asterisk-call, voip-kamailio and voip-rtpengine are pinned to the registry tag named after their monorepo-voip commit and square-admin to the tag named after its monorepo-javascript commit, never to :latest (image_source_tags records that commit). square-admin was updated again the same way on 2026-12-23. square-meet, square-talk, voip-asterisk-conference and voip-asterisk-registrar keep their pins of 2026-12-10 because their source directories have no newer commits that change the image. These images are built by separate pipelines, so the link from commit to digest rests on the tag name.",
+    "square-admin and voip-* (asterisk/kamailio/rtpengine) are not built from a monorepo service directory, so generate-versions-lock.sh does not resolve them and keeps their current pins. Updated 2026-12-22 with scripts/bump-image-digest.sh, one image at a time: voip-asterisk-call, voip-kamailio and voip-rtpengine are pinned to the registry tag named after their monorepo-voip commit and square-admin to the tag named after its monorepo-javascript commit, never to :latest (image_source_tags records that commit). square-admin was updated again the same way on 2026-12-23 and 2026-12-24. square-meet, square-talk, voip-asterisk-conference and voip-asterisk-registrar keep their pins of 2026-12-10 because their source directories have no newer commits that change the image. These images are built by separate pipelines, so the link from commit to digest rests on the tag name.",
     "bin-transcribe-localstt and bin-tts-localtts (the local speech sidecars, started only with the local-stt and local-tts compose profiles) are not built from a monorepo service directory: they are version-tagged images (their image_source_tags value is that version, not a commit), and generate-versions-lock.sh keeps their current pin"
   ]
 }

@@ -715,7 +715,7 @@ services:
     command: ./ai-manager
 
   api-manager:
-    image: voipbin/bin-api-manager@sha256:b15ae991a58b306bfaac02809113686ffff52d003504d90fb5c12d66ef2e272d
+    image: voipbin/bin-api-manager@sha256:972359080e29db87fee3adc59933ebf87613601ab54b4df04654edbd4172b66a
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1829,7 +1829,7 @@ services:
   # Its widgets carry a direct_hash column; the table is created by its own
   # migrations, not by another service's container.
   webchat-manager:
-    image: voipbin/bin-webchat-manager@sha256:27e5accf1c9ff7e5d6a1e435f12dd458cce9cc6b50bffb59b4cc0edf02c1fc25
+    image: voipbin/bin-webchat-manager@sha256:53fd02c2916071f250874883aa77963d177d423a5af76e1129c7464fc83be2ae
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1904,7 +1904,7 @@ services:
   # To avoid this, install mkcert: mkcert -install && rm -rf certs/ && ./scripts/init.sh
 
   square-admin:
-    image: voipbin/square-admin@sha256:ba1433baaaabd1a559e737518c4bea61c0ff40daf8cd3329b9523388e4aa5a60
+    image: voipbin/square-admin@sha256:8ee74765234b2edc5b403c8e4bfbe32922a3236cb202fd9993eb64e95d4e8ed2
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
