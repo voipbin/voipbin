@@ -493,14 +493,39 @@ compose_service_block() {
     [[ "$count" -eq 2 ]]
 }
 
-@test "docker-compose.yml.dist webchat-manager reads the Poppy key and the same public API address as api-manager" {
+@test "docker-compose.yml.dist poppy-manager reads the Poppy key and the same public API address as api-manager" {
     local block line
-    block="$(compose_service_block webchat-manager)"
+    block="$(compose_service_block poppy-manager)"
     grep -qF -- '- POPPY_ENCRYPTION_KEYS=${POPPY_ENCRYPTION_KEYS:-}' <<< "$block"
     line="$(grep -F -- '- API_PUBLIC_BASE_URL=' <<< "$(compose_service_block api-manager)")"
     [[ -n "$line" ]]
     grep -qxF -- "$line" <<< "$block"
     [[ "$(grep -c 'POPPY_ENCRYPTION_KEYS' "$PROJECT_ROOT/docker-compose.yml.dist")" -eq 1 ]]
+    grep -qE '^    image: voipbin/bin-poppy-manager@sha256:[0-9a-f]{64}$' <<< "$block"
+    grep -qF -- 'command: ./poppy-manager' <<< "$block"
+    # webchat-manager no longer serves Poppy.
+    if grep -Eq 'POPPY|API_PUBLIC_BASE_URL' <<< "$(compose_service_block webchat-manager)"; then return 1; fi
+}
+
+@test "poppy-rollback.sql changes nothing unless it removed the data import marker itself" {
+    run python3 - "$SCRIPTS_DIR/poppy-rollback.sql" <<'PY'
+import sys
+body = "".join(l for l in open(sys.argv[1]) if not l.lstrip().startswith("--"))
+st = [" ".join(s.split()) for s in body.split(";") if s.strip()]
+assert st[0] == "START TRANSACTION", st[0]
+assert st[1] == "DELETE FROM poppy_data_imports WHERE name = 'webchat'", st[1]
+assert st[2] == "SET @n := ROW_COUNT()", st[2]
+assert st[-1] == "COMMIT", st[-1]
+rest = st[3:-1]
+assert len(rest) == 18, len(rest)
+bad = [s for s in rest if not s.endswith("WHERE @n = 1")]
+assert not bad, bad
+for t in ("poppies", "keys", "grants", "authorization_codes", "device_codes", "refresh_tokens"):
+    old = "webchat_poppies" if t == "poppies" else "webchat_poppy_" + t
+    assert any(s.startswith("INSERT INTO " + old + " (") and "FROM poppy_" + t + " " in s for s in rest), t
+print("ok")
+PY
+    [[ "$output" == "ok" ]]
 }
 
 @test "docker-compose.yml.dist runs interpret-manager, the push service and the two local speech sidecars" {
@@ -570,7 +595,7 @@ EOF
     grep -Eq "MCP_SECRET_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
     grep -Eq "ENGINE_BASE_KEY_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
     grep -Eq "POPPY_ENCRYPTION_KEYS: (\"\"|'')$" "$TEST_TEMP_DIR/render.out"
-    # api-manager and webchat-manager resolve the same default address.
+    # api-manager and poppy-manager resolve the same default address.
     [[ "$(grep -c 'API_PUBLIC_BASE_URL: https://api.voipbin.test:8443$' "$TEST_TEMP_DIR/render.out")" -eq 2 ]]
     grep -q 'GOOGLE_APPLICATION_CREDENTIALS: /tmp/google_service_account.json' "$TEST_TEMP_DIR/render.out"
     grep -Eq 'DATABASE_DSN: root:.*@tcp\(db:3306\)/bin_manager' "$TEST_TEMP_DIR/render.out"
@@ -731,7 +756,7 @@ print(repr(c[c.index('--requirepass') + 1]))"
 import json, sys
 sv = json.load(open(sys.argv[1]))["services"]
 users = sorted(n for n, s in sv.items() if "REDIS_ADDRESS" in s.get("environment", {}))
-assert len(users) == 34, len(users)
+assert len(users) == 35, len(users)
 bad = [n for n in users if sv[n]["environment"].get("REDIS_PASSWORD") != "fixturepass"]
 assert not bad, bad
 k = sv["kamailio"]["environment"]
@@ -739,7 +764,7 @@ assert k["REDIS_CACHE_PASSWORD"] == "fixturepass", sorted(k)
 print("ok", len(users))
 PY
     [[ "$status" -eq 0 ]]
-    [[ "$output" == "ok 34" ]]
+    [[ "$output" == "ok 35" ]]
 }
 
 @test ".env.template documents REDIS_PASSWORD, DATA_BIND_ADDRESS and the loopback rtpengine listen address" {

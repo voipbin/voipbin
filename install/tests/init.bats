@@ -2057,7 +2057,7 @@ EOF
     done
 }
 
-@test "init.sh keeps a malformed POPPY key and warns that webchat-manager will refuse to start" {
+@test "init.sh keeps a malformed POPPY key and warns that poppy-manager will refuse to start" {
     enc_prepare
     local mcp engine bad
     mcp="$(enc_new_key)"; engine="$(enc_new_key)"
@@ -2070,7 +2070,7 @@ EOF
 
         [[ "$status" -eq 0 ]]
         [[ "$(enc_env_value POPPY_ENCRYPTION_KEYS)" == "$bad" ]]
-        [[ "$output" == *"POPPY_ENCRYPTION_KEYS in the existing .env"*"webchat-manager will refuse to start"* ]]
+        [[ "$output" == *"POPPY_ENCRYPTION_KEYS in the existing .env"*"poppy-manager will refuse to start"* ]]
         [[ "$output" != *"ai-manager will refuse to start"* ]]
         [[ "$output" != *"$bad"* ]]
     done

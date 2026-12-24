@@ -95,6 +95,10 @@ PROTECTED_PATHS = [
     "docker-compose.yml.pre-merge",
 ]
 
+# Printed with every advice to restore or to check out an older release.
+POPPY_SPLIT_HINT = ("Before restoring or going back past poppy-manager, read README.md, "
+                    "'Poppy manager (existing installs)'.")
+
 # Exit codes of `update` (non-interactive). 0 = success (including --check).
 RC_UNEXPECTED = 1
 RC_PRECONDITION = 2
@@ -7466,6 +7470,10 @@ Type 'registrar <subcommand> help' for more details.
             print("  docker-compose.yml was not modified - the script writes atomically via a")
             print("  temp file + rename, so a mid-run failure leaves the old file intact.")
             print("  Old containers are still running the old digests.")
+            print("  If it names an image that docker-compose.yml never references, copy that service")
+            print("  block from docker-compose.yml.dist into docker-compose.yml, follow the Upgrade")
+            print("  notes in CHANGELOG.md (keys, 'komodo setup') and run 'update all' again; do not run 'start'")
+            print("  or 'docker compose up' in between.")
             return RC_SYNC_FAILED
 
         # ---- Step 3: docker compose pull (fetch the NEW pinned digests) ----
@@ -7498,6 +7506,7 @@ Type 'registrar <subcommand> help' for more details.
             print(f"\n{red('Upgrade aborted:')} migration failed (exit {rc}).")
             print(f"\n{yellow('MySQL DDL is non-transactional - the migration may be PARTIALLY applied.')}")
             print("  Recovery procedure:")
+            print(f"    {POPPY_SPLIT_HINT}")
             print("    1. voipbin stop --all")
             print(f"    2. {restore_hint}    (restores pre-upgrade schema + data)")
             print("    3. git checkout <previous commit> -- docker-compose.yml.dist versions.lock.dist scripts/")
@@ -7516,6 +7525,7 @@ Type 'registrar <subcommand> help' for more details.
             rc = subprocess.call("docker compose up -d", shell=True, cwd=project_dir)
         if rc != 0:
             print(f"\n{red('Upgrade aborted:')} docker compose up -d failed (exit {rc}).")
+            print(f"  {POPPY_SPLIT_HINT}")
             print(f"  If services are broken: stop, then '{restore_hint}', then")
             print("  'git checkout <previous commit> -- docker-compose.yml.dist versions.lock.dist scripts/'")
             print("  (pathspec-scoped - a bare checkout would revert this repo's entire tree)")
@@ -7548,6 +7558,7 @@ Type 'registrar <subcommand> help' for more details.
                     return verify_rc
             print(f"\n{red('Upgrade verification FAILED.')}")
             print("  Recovery options:")
+            print(f"    {POPPY_SPLIT_HINT}")
             print("    - Data rollback:  stop services, then run:")
             print(f"        {restore_hint}")
             print("    - Image rollback: restore the previous versions.lock/scripts (docker-compose.yml")
@@ -9102,6 +9113,7 @@ Type 'registrar <subcommand> help' for more details.
             print("  'rollback' replays docker-compose.override.yml snapshots, which are only")
             print("  written by the UNPINNED update path. Restoring one here would shadow the")
             print("  pinned digests in docker-compose.yml and silently unpin this repo.")
+            print(f"\n  {POPPY_SPLIT_HINT}")
             print("\n  What you probably want instead:")
             print(f"    - Data restore:   {bold('voipbin restore <ts> --force')}  (from backups/)")
             print("    - Image rollback: restore the previous versions.lock/scripts (docker-compose.yml")
