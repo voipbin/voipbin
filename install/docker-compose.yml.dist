@@ -313,7 +313,7 @@ services:
   # Kamailio SIP proxy - uses host network for SIP/RTP
   # Config is generated at startup via environment variables
   kamailio:
-    image: voipbin/voip-kamailio@sha256:f17110c2ff0956fae727cbb32ff5086cc2aa1d9acf79c7dc6b532ab47c55a7bd
+    image: voipbin/voip-kamailio@sha256:4e3fe7fa1084aa60032385d2a7b59bb4ca53317bd70c1a3293081b5a1ca8024c
     container_name: voipbin-kamailio
     restart: unless-stopped
     network_mode: host
@@ -402,7 +402,7 @@ services:
 
   # Asterisk Call Server - handles call routing and media
   asterisk-call:
-    image: voipbin/voip-asterisk-call@sha256:059fb5f66da5e3bcb927e46d12b1776fbb6082c8cf0f733bb6c90830d9358101
+    image: voipbin/voip-asterisk-call@sha256:59c941f367c0d60ab2ebc72dfb225dfa9d601f5c2892ae2f46871b9bc33b9e48
     logging: *default-logging
     container_name: voipbin-ast-call
     restart: unless-stopped
