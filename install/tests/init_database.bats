@@ -255,3 +255,15 @@ exit 0
     run ! grep -q "SELECT version_num FROM bin_manager.alembic_version" "$SCRIPTS_DIR/start.sh"
     [[ -n "$direct" ]]
 }
+
+@test "wait_for_mysql() fails with the cause when the database wait fails" {
+    load_init_database_main_functions
+    wait_for_db() { DB_WAIT_FAILURE=auth; return 1; }
+    db_wait_report() { echo "report $1"; }
+
+    run wait_for_mysql
+
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"database rejected the root password"* ]]
+    [[ "$output" == *"report voipbin-db"* ]]
+}

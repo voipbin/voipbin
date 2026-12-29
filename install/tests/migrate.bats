@@ -295,6 +295,16 @@ setup_migrate_project() {
     rm -f "$TEST_TEMP_DIR/mysql_down" "$TEST_TEMP_DIR/create_fail"
 
     mock_command_script "sleep" 'exit 0'
+    # The database wait is bounded by wall clock: every `date +%s` moves it on
+    # so a database that never answers does not spin for real.
+    mock_command_script "date" '
+if [[ "$1" == "+%s" ]]; then
+    f="'"$TEST_TEMP_DIR"'/clock"
+    n=$(( $(cat "$f" 2>/dev/null || echo 0) + 60 ))
+    echo "$n" > "$f"; echo "$n"; exit 0
+fi
+exec /usr/bin/date "$@"
+'
     mock_command_script "chown" 'echo "chown $*" >> "'"$CHOWN_LOG"'"; exit 0'
     mock_command_script "docker" '
 echo "$*" >> "'"$DOCKER_LOG"'"
@@ -475,7 +485,10 @@ run_migrate() {
     run_migrate
 
     [[ "$status" -eq 1 ]]
-    [[ "$output" == *"MySQL not ready"* ]]
+    [[ "$output" == *"MySQL not ready: database not ready after 600s."* ]]
+    [[ "$output" == *"No database change was applied"* ]]
+    run grep "CREATE DATABASE" "$DOCKER_LOG"
+    [[ "$status" -eq 1 ]]
     grep -qF -- "chown -hR" "$CHOWN_LOG"
 }
 

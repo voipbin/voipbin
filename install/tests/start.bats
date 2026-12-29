@@ -1217,3 +1217,43 @@ redis_env() {
     [[ "$status" -eq 0 ]]
     [[ "$output" != *"REDIS_PASSWORD is empty"* ]]
 }
+
+# =============================================================================
+# result line of a failed database wait
+# =============================================================================
+
+@test "database wait failure: each cause has its own VOIPBIN_START reason and next" {
+    load_start_functions
+
+    DB_WAIT_FAILURE=timeout
+    run emit_db_wait_error
+    [[ "$output" == 'VOIPBIN_START: status=error reason="database not ready after 600s" next="sudo ./voipbin start"' ]]
+
+    DB_WAIT_FAILURE=container
+    run emit_db_wait_error
+    [[ "$output" == 'VOIPBIN_START: status=error reason="database container is not running properly" next="docker logs voipbin-db"' ]]
+
+    DB_WAIT_FAILURE=auth
+    run emit_db_wait_error
+    [[ "$output" == 'VOIPBIN_START: status=error reason="database rejected the root password"' ]]
+}
+
+@test "database wait: start.sh waits out an unhealthy mark, and fails with 1" {
+    load_start_functions
+    local calls="$TEST_TEMP_DIR/calls"
+    wait_for_db() { return 0; }
+    wait_for_db_healthy() { echo "healthy $1" >> "$calls"; }
+    run wait_for_database
+    [[ "$status" -eq 0 ]]
+    grep -q "healthy voipbin-db" "$calls"
+
+    wait_for_db() { DB_WAIT_FAILURE=auth; return 1; }
+    db_wait_report() { echo "report $1"; }
+    run wait_for_database
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *"report voipbin-db"* ]]
+}
+
+@test "database wait: main() reports the cause on the result line and exits 1" {
+    grep -qF 'wait_for_database || { emit_db_wait_error; exit 1; }' "$SCRIPTS_DIR/start.sh"
+}
