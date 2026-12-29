@@ -21,7 +21,7 @@
 - **Voice and messaging.** PSTN, SIP, and WebRTC calls, conferences, SMS, email, web chat, and social messaging behind one REST API.
 - **Programmable flows.** Call and message handling built from actions in the visual flow editor or through the API.
 - **AI voice agents.** AI assistants that join live calls, with your choice of LLM, speech-to-text, and text-to-speech provider.
-- **Real-time transcription and text-to-speech.** Live transcription of calls and text-to-speech prompts, using the speech providers you configure.
+- **Real-time transcription and text-to-speech.** Live transcription of calls and text-to-speech prompts, using the speech providers you configure. Both need a Google Cloud service-account key file (see [Provider keys](#provider-keys)).
 - **Web applications.** Admin Console, Talk (agent workspace), and Meet (audio conferencing).
 - **Operations built in.** Internal and external install modes, backup and restore, version pinning and rollback, and the `voipbin` CLI.
 
@@ -159,7 +159,7 @@ It runs seven steps and prints one block per step:
 6. **Verification.** Waits up to 3 minutes for the health checks.
 7. **Admin account.** Creates the first admin account and prepares that customer for PSTN calls ([Connecting a PSTN Carrier](#connecting-a-pstn-carrier)).
 
-Nothing has to be edited by hand first: every secret and certificate is generated, and the AI, speech and messaging provider keys are optional (put them in `.env` before the install, or add them later and run `sudo ./voipbin start`; see [Provider keys](#provider-keys)). The install ends with the admin console URL, the admin email and a random password shown once. Running `sudo ./voipbin` with no arguments on a new checkout offers the same install.
+Nothing has to be edited by hand first: every secret and certificate is generated, and the AI, speech and messaging provider keys are optional (put them in `.env` before the install, or add them later and run `sudo ./voipbin start`; see [Provider keys](#provider-keys)). The text-to-speech and transcription services also need a service-account key file from your Google Cloud project. The install ends with the admin console URL, the admin email and a random password shown once. Running `sudo ./voipbin` with no arguments on a new checkout offers the same install.
 
 Non-interactive (CI, automation):
 
@@ -826,7 +826,7 @@ Talk is the workspace for agents:
 - Team channels, direct messages, threads, and mentions, with cases and calls shared as references in a message
 - Cases with the linked customer conversation, and contacts
 - Browser calls on your WebRTC extension: dialpad, call history, transfer, and recording
-- During a call, live interpretation between two languages, or a live transcript (the transcript is off while interpretation runs); both are kept in the call details afterwards
+- During a call, live interpretation between two languages, or a live transcript (the transcript is off while interpretation runs); both are kept in the call details afterwards. Both need the Google key file described in [Provider keys](#provider-keys)
 - Colleagues' online status in the Agents list
 - Also on Android phones: see [voipbin/talk-release](https://github.com/voipbin/talk-release) for the APK (Android 8.0 or later). With a self-hosted server, version 0.0.2 or later receives calls only while the app is on the screen, with the screen on.
 
@@ -1423,8 +1423,9 @@ is fine. Two things are printed as notices and are not faults:
 - The healthchecks of many services call `wget`, which the minimal service
   images do not contain, so `docker ps` shows those containers as `unhealthy`
   although they are running (`no healthcheck binary (known, not a fault)`).
-- `tts-manager` restarts until TTS provider credentials are set in `.env`
-  (`optional feature not configured`).
+- `tts-manager` restarts until `GOOGLE_APPLICATION_CREDENTIALS` in `.env`
+  points at a Google Cloud service-account key file
+  (`optional feature not configured`, see [Known Limitations](#known-limitations)).
 
 So 17, 18 and 19 mean that something needs a look. Start with
 `sudo ./voipbin doctor` and, for each listed service,
@@ -1859,7 +1860,7 @@ docker exec voipbin-number-mgr /app/bin/number-control number register \
   --customer-id <customer id> --number +<your number in E.164> --call-flow-id <flow id for incoming calls, optional>
 ```
 
-Then the first call. Give the registered number as the `source` (a call without a `source`, or with a number that is not registered, is refused), and call a number you own, in a country of your whitelist. The call rings the destination and hangs up when it is answered; actions such as `talk` need the optional TTS provider keys, see [Provider keys](#provider-keys):
+Then the first call. Give the registered number as the `source` (a call without a `source`, or with a number that is not registered, is refused), and call a number you own, in a country of your whitelist. The call rings the destination and hangs up when it is answered; actions such as `talk` need a Google Cloud service-account key file for text-to-speech, see [Provider keys](#provider-keys):
 
 ```bash
 curl -sk -X POST "$API/v1.0/calls" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
@@ -1887,9 +1888,9 @@ Questions: support@voipbin.net
 
 ### Provider keys
 
-This is the one place that lists every provider variable: AI (LLM, speech-to-text, text-to-speech), carriers, messaging and email. All providers are optional. Until a provider's key is set, the flow actions and features that need it return a "provider not configured" error; the rest of the platform stays healthy.
+This is the one place that lists every provider variable: AI (LLM, speech-to-text, text-to-speech), carriers, messaging and email. All providers are optional for the install. The `tts-manager` and `transcribe-manager` services do need a Google key file, described below the table. For the other providers, until a key is set, the flow actions and features that need it return a "provider not configured" error; the rest of the platform stays healthy.
 
-The services read their provider keys from their container environment. You enter a key once, in `.env`, and `docker-compose.yml` passes it to the service under the name the service reads. A key that is empty leaves its provider unavailable; nothing else is affected. After you change a key in `.env`, run `sudo ./voipbin start` (it recreates the containers whose environment changed; a plain `restart` does not read `.env` again). Nothing is stored in the database, so a rotated key is used as soon as the service restarts. A variable that two services use has one name and one value. Back up `.env` (`voipbin backup` includes it). `init.sh` rewrites `.env` when you re-run it, so copy your provider keys back afterwards.
+The services read their provider keys from their container environment. You enter a key once, in `.env`, and `docker-compose.yml` passes it to the service under the name the service reads. A key that is empty leaves its provider unavailable; nothing else is affected (the Google key file is different, see below the table). After you change a key in `.env`, run `sudo ./voipbin start` (it recreates the containers whose environment changed; a plain `restart` does not read `.env` again). Nothing is stored in the database, so a rotated key is used as soon as the service restarts. A variable that two services use has one name and one value. Back up `.env` (`voipbin backup` includes it). `init.sh` rewrites `.env` when you re-run it, so copy your provider keys back afterwards.
 
 | `.env` variable | Read by | Provider |
 |---|---|---|
@@ -1898,7 +1899,7 @@ The services read their provider keys from their container environment. You ente
 | `XAI_API_KEY`, `DEEPGRAM_API_KEY`, `CARTESIA_API_KEY`, `OPENROUTER_API_KEY` | pipecat-script-runner | xAI, Deepgram, Cartesia, OpenRouter |
 | `ELEVENLABS_API_KEY` | tts-manager, pipecat-script-runner | ElevenLabs |
 | `AWS_ACCESS_KEY`, `AWS_SECRET_KEY` | transcribe-manager, tts-manager | AWS Transcribe and Polly (both keys of the pair are needed; with only one set the pair is refused) |
-| `GOOGLE_APPLICATION_CREDENTIALS` | api-manager, rag-manager, storage-manager, transcribe-manager, tts-manager, pipecat-script-runner | Path of a GCP service account JSON file: Google Cloud Speech-to-Text and Text-to-Speech, file storage, RAG. `init.sh` writes a placeholder, see [Known Limitations](#known-limitations) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | api-manager, rag-manager, storage-manager, transcribe-manager, tts-manager, pipecat-script-runner | Path of a GCP service account JSON file: Google Cloud Speech-to-Text and Text-to-Speech, file storage, RAG. `tts-manager` and `transcribe-manager` need it (below). `init.sh` writes a placeholder, see [Known Limitations](#known-limitations) |
 | `LOCAL_LLM_ENDPOINTS`, `LOCAL_LLM_MODELS` | pipecat-script-runner (endpoints); ai-manager and pipecat-manager (models) | Self-hosted OpenAI-compatible LLM servers (below) |
 | `LOCAL_STT_ENDPOINT`, `LOCAL_TTS_ENDPOINT` | transcribe-manager, tts-manager | Local speech sidecars (below) |
 | `GITHUB_MCP_OAUTH_CLIENT_ID` and `_CLIENT_SECRET`, and the same pairs for `LINEAR_`, `ASANA_`, `HUBSPOT_` | ai-manager | MCP OAuth apps you registered at each vendor; empty disables the vendor |
@@ -1908,6 +1909,13 @@ The services read their provider keys from their container environment. You ente
 | `TELNYX_CONNECTION_ID`, `TELNYX_PROFILE_ID` | number-manager | Telnyx phone numbers (the connection id is needed to search, release and update numbers; the profile id is optional) |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_STATUS_CALLBACK_URL` | message-manager (all three), number-manager (the first two) | Twilio. `TWILIO_STATUS_CALLBACK_URL` is the public URL Twilio posts message delivery reports to, for example `https://<hook-host>/v1.0/messages/twilio` |
 | `FCM_SERVICE_ACCOUNT_FILE` | push-manager | Host path of a Firebase service account JSON file, for push notifications. The published VoIPBin Talk APK cannot receive them, because it is built for another Firebase project. Answering a call from a push notification is not supported on a self-hosted server. If the variable is empty, push-manager runs and reports push as not configured. The file must exist: a path that does not exist makes Docker create a directory there |
+
+**Text-to-speech and transcription need a Google key file.** Set `GOOGLE_APPLICATION_CREDENTIALS` to the path of a service-account key file from your Google Cloud project, even if another provider does the speech work. Without it:
+
+- `tts-manager` keeps restarting, so nothing that goes through it works: the `talk` action, `/speakings` and the spoken translation of call interpretation.
+- `transcribe-manager` starts, but transcription does not work: it stops when transcripts are saved or read.
+
+AWS keys, an ElevenLabs key or the local speech sidecars do not replace the file. With the file in place, AWS Polly can take over when Google synthesis fails for batch speech such as `talk`, and AWS Transcribe or local speech recognition can be used for live transcription. Transcription of recordings uses Google only. The voice AI does not go through these two services, so its own speech-to-text and text-to-speech need the key file only when you choose Google for them.
 
 `MCP_SECRET_ENCRYPTION_KEYS` and `ENGINE_BASE_KEY_ENCRYPTION_KEYS` are not provider keys: they encrypt the MCP server secrets and the keys customers store for their own LLM endpoints inside ai-manager. `init.sh` generates them and keeps the values already in `.env`. A malformed value stops ai-manager from starting; an empty one lets it start with a warning, but those secrets then cannot be saved. A lost key cannot be recovered. The format is `<version>:<base64 of 32 random bytes>`, comma separated for several versions. To create one by hand: `printf '1:%s\n' "$(openssl rand -base64 32)"`. To rotate, add an entry with a higher version to the list (`1:<key1>,2:<key2>`): new data is encrypted with the highest version, and the older versions stay in the list so that what was stored under them can still be read. `POPPY_ENCRYPTION_KEYS` of poppy-manager has the same format and is described in [Poppy](#poppy-personal-agent-sign-in).
 
@@ -1922,6 +1930,8 @@ The services read their provider keys from their container environment. You ente
 | **LLM, local models** | Self-hosted OpenAI-compatible servers (vLLM, llama.cpp, Ollama and similar) | `LOCAL_LLM_ENDPOINTS`, `LOCAL_LLM_MODELS` |
 | **Speech-to-text** | Deepgram, AWS Transcribe, Google Cloud Speech-to-Text, local Moonshine | `DEEPGRAM_API_KEY`; `AWS_ACCESS_KEY` and `AWS_SECRET_KEY`; `GOOGLE_APPLICATION_CREDENTIALS`; `LOCAL_STT_ENDPOINT` |
 | **Text-to-speech** | ElevenLabs, Cartesia, AWS Polly, Google Cloud Text-to-Speech, local Piper | `ELEVENLABS_API_KEY`; `CARTESIA_API_KEY`; `AWS_ACCESS_KEY` and `AWS_SECRET_KEY`; `GOOGLE_APPLICATION_CREDENTIALS`; `LOCAL_TTS_ENDPOINT` |
+
+The voice AI has its own speech providers: Deepgram or Google for speech-to-text, and Cartesia, ElevenLabs or Google for text-to-speech. It does not use AWS or the local sidecars. Those serve transcription and `tts-manager`, which need the Google key file above; `talk` uses Google or AWS Polly only, and local Piper serves only streaming speech (see [Local speech-to-text and text-to-speech](#local-speech-to-text-and-text-to-speech-optional)).
 
 A customer can also store a key for their own model in the AI settings (a "bring your own key" model); such keys are stored encrypted by ai-manager with the encryption keys above, not in `.env`. A customer-specified OpenAI-compatible endpoint is set per AI with `engine_model` `customendpoint.<model-id>` and `engine_base_url`; it needs nothing in `.env`. A local model from `LOCAL_LLM_MODELS` is addressed as `local.<endpoint>.<model id>`.
 
@@ -1946,9 +1956,12 @@ LOCAL_LLM_MODELS='[{"endpoint":"lab","id":"example-model","label":"Example model
 
 #### Local speech-to-text and text-to-speech (optional)
 
-Two optional sidecars run speech recognition and synthesis on your own host, so
-the voice AI and the call interpretation can work without a cloud speech
-provider. Both are off by default; each is a Docker Compose profile.
+Two optional sidecars run speech recognition and synthesis on your own host, for
+live transcription, call interpretation and streaming speech (`/speakings`). The
+voice AI does not use them. They do not replace the Google key file:
+`tts-manager` and `transcribe-manager` still need it (see
+[Provider keys](#provider-keys)). Both sidecars are off by default; each is a
+Docker Compose profile.
 
 | Profile | Sidecar | Set in `.env` | Notes |
 |---|---|---|---|
@@ -1959,8 +1972,20 @@ To turn one on, add its profile to `COMPOSE_PROFILES` in `.env` (keep the value
 that is already there, for example `internal-dns`: `COMPOSE_PROFILES=internal-dns,local-stt`),
 set the endpoint, and run `sudo ./voipbin start`. `init.sh --force-reinit`
 rewrites `.env`, so add the profile and the endpoint again afterwards. The
-endpoint is read when the service starts. When the sidecar is down, the service
-falls back to its other providers.
+endpoint is read when the service starts.
+
+When each one is used (English and Spanish only):
+
+- **Speech recognition** (`localstt`): only when a request or flow action names
+  the `moonshine` provider, for example `"provider": "moonshine"` on
+  `POST /v1.0/transcribes` or `"stt_provider": "moonshine"` on
+  `POST /v1.0/interprets`. While the sidecar is down, live transcription goes on
+  to the cloud providers you configured.
+- **Synthesis** (`localtts`): when a `/speakings` or interpretation request, or a
+  flow action, names the `piper` provider, and in call interpretation when no provider and no voice
+  id are given and the listener's language is English or Spanish. While the
+  sidecar is down, speech that was to be spoken by `piper` fails. The `talk`
+  action never uses it.
 
 The upstream Moonshine package prints a non-commercial notice when it downloads a
 non-English model, while the upstream license text says the streaming models are
@@ -2005,7 +2030,7 @@ VoIPBin Install includes an AI voice agent framework powered by **Pipecat**, whi
 
 - **AI Receptionist**: answer calls, understand intent, route to the right department
 - **Voice Assistants**: natural conversations with customers using an LLM
-- **Call Transcription**: real-time or post-call transcription for analytics
+- **Call Transcription**: real-time or post-call transcription for analytics (needs the Google key file; post-call transcription of recordings uses Google only)
 - **IVR Replacement**: replace touch-tone menus with natural language
 - **Outbound Campaigns**: AI-powered calling for surveys, reminders, notifications
 
@@ -2196,7 +2221,7 @@ All managers connect to MySQL, Redis, and RabbitMQ.
 
 #### Google Cloud placeholders
 
-`GOOGLE_APPLICATION_CREDENTIALS` (see [Provider keys](#provider-keys)), `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_BUCKET_NAME_MEDIA` (rag-manager, storage-manager) and `GCP_BUCKET_NAME_TMP` (api-manager, storage-manager) hold non-empty placeholders so that services such as rag-manager pass their configuration check; real values are needed for file storage, RAG and Google speech (see [Known Limitations](#known-limitations)).
+`GOOGLE_APPLICATION_CREDENTIALS` (see [Provider keys](#provider-keys)), `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_BUCKET_NAME_MEDIA` (rag-manager, storage-manager) and `GCP_BUCKET_NAME_TMP` (api-manager, storage-manager) hold non-empty placeholders so that services such as rag-manager pass their configuration check. The placeholder key file is not enough for `tts-manager` or `transcribe-manager`, and real values are needed for file storage, RAG, text-to-speech and transcription (see [Known Limitations](#known-limitations)).
 
 #### Multi-host overrides (only when the state layer runs on its own host)
 
@@ -2214,13 +2239,17 @@ All managers connect to MySQL, Redis, and RabbitMQ.
 - **`bin-sentinel-manager` is not part of this Compose stack.** It requires
   a Kubernetes API and stays out of scope for a pure Docker Compose
   install; see [System Requirements](#system-requirements).
-- **`rag-manager` and `tts-manager` ship with placeholder GCP
-  credentials.** Both start fine, but need real GCP credentials for real
-  use: `rag-manager`'s RAG ingestion/query needs a real GCP project and
-  service-account key, replace `GCP_PROJECT_ID`/`GCP_REGION`/
-  `GCP_BUCKET_NAME_MEDIA`/`GOOGLE_APPLICATION_CREDENTIALS` in `.env`.
-  `tts-manager` needs `GOOGLE_APPLICATION_CREDENTIALS` for GCP Cloud TTS,
-  but has a working fallback without it: AWS Polly.
+- **`tts-manager` and `transcribe-manager` need a Google service-account key
+  file.** The placeholder that `init.sh` writes is not a usable key:
+  `tts-manager` keeps restarting and transcription does not work. Set
+  `GOOGLE_APPLICATION_CREDENTIALS` in `.env` to the path of a key file from your
+  Google Cloud project and run `sudo ./voipbin start`. Keys of other speech
+  providers and the local speech sidecars do not replace it (see
+  [Provider keys](#provider-keys)).
+- **`rag-manager` starts with placeholder GCP values.** RAG ingestion and query
+  need a real GCP project and service-account key: replace `GCP_PROJECT_ID`,
+  `GCP_REGION`, `GCP_BUCKET_NAME_MEDIA` and `GOOGLE_APPLICATION_CREDENTIALS` in
+  `.env`.
 - **AMI/ARI credentials are fixed, not randomized** (`asterisk`/`asterisk`)
   because they're baked into the Asterisk images. Do not change these two
   values, it will only break authentication, not improve security. See

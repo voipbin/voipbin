@@ -434,6 +434,9 @@ by default, pinned by digest to the version-tagged images of the monorepo's
 `localstt` and `localtts` stacks (the `image_source_tags` value is
 the version, not a commit). They have no `container_name`; services reach them
 by service name, through `LOCAL_STT_ENDPOINT` and `LOCAL_TTS_ENDPOINT`. The
+voice AI does not use them, and `tts-manager` and `transcribe-manager` still need
+the Google key file. When each sidecar is used: see README.md "Local
+speech-to-text and text-to-speech". The
 `localtts` image carries GPL-3.0 components, which is why it stays opt-in and
 only its own image is affected. Add a profile to `COMPOSE_PROFILES` by
 appending, never by overwriting the existing value.
@@ -606,13 +609,13 @@ Key variables:
 | `TLS_MODE` | `mkcert`, `selfsigned` or `byo`. Set by init.sh (`--tls`); `byo` certificates are managed only by `install-certs.sh` and never auto-regenerated |
 | `WEB_REVERSE_PROXY` | `true` when `init.sh --web-reverse-proxy` was used (external + byo only, VOIP-1325); `false` otherwise. Gates the Caddy `web-proxy` compose profile and `install-certs.sh`'s admin/meet/talk SAN requirement — see "Web reverse proxy" above |
 | `BASE_DOMAIN` | The base domain all 11 derived domain values are composed from. Edit it and re-run init; do not edit the derived vars individually |
-| `GOOGLE_APPLICATION_CREDENTIALS` | Path to GCP service account JSON |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Path to GCP service account JSON; `tts-manager` and `transcribe-manager` need a key file from a real Google Cloud project |
 | `API_SSL_CERT_BASE64` / `API_SSL_PRIVKEY_BASE64` | Base64-encoded TLS certs for API |
 | `OPENAI_API_KEY` | AI/chatbot features |
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | Twilio (number-manager, message-manager), passed to the services as environment variables |
 | `TELNYX_API_KEY` / `TELNYX_CONNECTION_ID` / `TELNYX_PROFILE_ID` | Telnyx phone numbers (number-manager) and SMS (message-manager); both services store it |
 | `SENDGRID_API_KEY` / `MAILGUN_API_KEY` | Email delivery |
-| `AWS_ACCESS_KEY` / `AWS_SECRET_KEY` | Transcription (AWS Transcribe) |
+| `AWS_ACCESS_KEY` / `AWS_SECRET_KEY` | AWS Transcribe (live transcription) and Polly (batch speech fallback); neither replaces the Google key file |
 | `DOMAIN_NAME_EXTENSION` | SIP domain suffix for extensions (default: `reg.voipbin.test`) |
 | `HOST_EXTERNAL_IP` | Host's LAN IP (auto-detected); web-facing domains (api/admin/meet/talk.voipbin.test) resolve here, Docker's published host ports route to the right service |
 | `KAMAILIO_EXTERNAL_IP` | Kamailio's dedicated external IP for SIP signaling (auto-generated, MUST differ from host) |
@@ -943,10 +946,11 @@ Key services:
   `SIDECAR_PAIRS`.
 - `tts-manager` - now ships with a `tts-manager-http` sidecar (plain Python
   `http.server` over the `shared-data` volume) that serves the batch-TTS wav
-  files Asterisk fetches; `tts-manager` also requires
-  `GOOGLE_APPLICATION_CREDENTIALS` at boot the same way `storage-manager` does
-  (dummy credentials let it start; real GCP Cloud TTS needs a real key, with
-  AWS Polly as a working fallback either way).
+  files Asterisk fetches. `tts-manager` needs a Google service-account key file
+  at `GOOGLE_APPLICATION_CREDENTIALS`: with the dummy file `init.sh` writes it
+  keeps restarting. `transcribe-manager` starts with the dummy file, but
+  transcription does not work. AWS Polly is a fallback for batch synthesis only
+  once the service is up. See README.md "Known Limitations".
 
 ### Frontend
 
