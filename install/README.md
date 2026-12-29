@@ -1423,7 +1423,7 @@ is fine. Two things are printed as notices and are not faults:
 - The healthchecks of many services call `wget`, which the minimal service
   images do not contain, so `docker ps` shows those containers as `unhealthy`
   although they are running (`no healthcheck binary (known, not a fault)`).
-- `tts-manager` restarts until `GOOGLE_APPLICATION_CREDENTIALS` in `.env`
+- `tts-manager` restarts until `GOOGLE_APPLICATION_CREDENTIALS`
   points at a Google Cloud service-account key file
   (`optional feature not configured`, see [Known Limitations](#known-limitations)).
 
@@ -1910,7 +1910,7 @@ The services read their provider keys from their container environment. You ente
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_STATUS_CALLBACK_URL` | message-manager (all three), number-manager (the first two) | Twilio. `TWILIO_STATUS_CALLBACK_URL` is the public URL Twilio posts message delivery reports to, for example `https://<hook-host>/v1.0/messages/twilio` |
 | `FCM_SERVICE_ACCOUNT_FILE` | push-manager | Host path of a Firebase service account JSON file, for push notifications. The published VoIPBin Talk APK cannot receive them, because it is built for another Firebase project. Answering a call from a push notification is not supported on a self-hosted server. If the variable is empty, push-manager runs and reports push as not configured. The file must exist: a path that does not exist makes Docker create a directory there |
 
-**Text-to-speech and transcription need a Google key file.** Set `GOOGLE_APPLICATION_CREDENTIALS` to the path of a service-account key file from your Google Cloud project, even if another provider does the speech work. Without it:
+**Text-to-speech and transcription need a Google key file.** Set `GOOGLE_APPLICATION_CREDENTIALS` to the absolute path of a service-account key file from your Google Cloud project, even if another provider does the speech work, then run `sudo ./voipbin start`. Where you set it depends on the install. On a Komodo install (what `sudo ./voipbin install` makes), edit the Variable `VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS` in the Komodo UI (see [Komodo](#komodo-deployment-control-plane)); a value in `.env` has no effect there. On an install made with the scripts, set it in `.env`. Without the key file:
 
 - `tts-manager` keeps restarting, so nothing that goes through it works: the `talk` action, `/speakings` and the spoken translation of call interpretation.
 - `transcribe-manager` starts, but transcription does not work: it stops when transcripts are saved or read.
@@ -2241,15 +2241,15 @@ All managers connect to MySQL, Redis, and RabbitMQ.
   install; see [System Requirements](#system-requirements).
 - **`tts-manager` and `transcribe-manager` need a Google service-account key
   file.** The placeholder that `init.sh` writes is not a usable key:
-  `tts-manager` keeps restarting and transcription does not work. Set
-  `GOOGLE_APPLICATION_CREDENTIALS` in `.env` to the path of a key file from your
-  Google Cloud project and run `sudo ./voipbin start`. Keys of other speech
-  providers and the local speech sidecars do not replace it (see
-  [Provider keys](#provider-keys)).
+  `tts-manager` keeps restarting and transcription does not work. Point
+  `GOOGLE_APPLICATION_CREDENTIALS` at a key file from your Google Cloud project;
+  [Provider keys](#provider-keys) says where to set it. Keys of other speech
+  providers and the local speech sidecars do not replace it.
 - **`rag-manager` starts with placeholder GCP values.** RAG ingestion and query
   need a real GCP project and service-account key: replace `GCP_PROJECT_ID`,
-  `GCP_REGION`, `GCP_BUCKET_NAME_MEDIA` and `GOOGLE_APPLICATION_CREDENTIALS` in
-  `.env`.
+  `GCP_REGION`, `GCP_BUCKET_NAME_MEDIA` and `GOOGLE_APPLICATION_CREDENTIALS`
+  (in `.env`, or in the `VOIPBIN__` Variables of the same names on a Komodo
+  install).
 - **AMI/ARI credentials are fixed, not randomized** (`asterisk`/`asterisk`)
   because they're baked into the Asterisk images. Do not change these two
   values, it will only break authentication, not improve security. See

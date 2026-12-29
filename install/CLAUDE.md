@@ -928,7 +928,8 @@ Key services:
   values init.sh writes, but RAG ingestion/query requires a real GCP project and
   service-account key** — embedding calls fail at Vertex AI / GCS until you
   replace `GCP_PROJECT_ID` / `GCP_REGION` / `GCP_BUCKET_NAME_MEDIA` and
-  `GOOGLE_APPLICATION_CREDENTIALS` in `.env`
+  `GOOGLE_APPLICATION_CREDENTIALS` in `.env` (in the `VOIPBIN__` Komodo
+  Variables on a Komodo install)
 - `timeline-manager` - Call timeline analytics, backed by the local `clickhouse`
   service
 - `schedule-manager` - Platform-internal cron (VOIP-1281): number renewal,
@@ -948,7 +949,8 @@ Key services:
   `http.server` over the `shared-data` volume) that serves the batch-TTS wav
   files Asterisk fetches. `tts-manager` needs a Google service-account key file
   at `GOOGLE_APPLICATION_CREDENTIALS`: with the dummy file `init.sh` writes it
-  keeps restarting. `transcribe-manager` starts with the dummy file, but
+  keeps restarting (on a Komodo install the path is the Variable
+  `VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS`, not `.env`). `transcribe-manager` starts with the dummy file, but
   transcription does not work. AWS Polly is a fallback for batch synthesis only
   once the service is up. See README.md "Known Limitations".
 
