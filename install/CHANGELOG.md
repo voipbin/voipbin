@@ -59,6 +59,7 @@ records where this directory came from.)
 
 ### Fixed
 
+- A call to an extension could fail for up to a few minutes after its phone had registered: after registering again (restart, network change, app reconnect), or after registering following a call that was refused while it was not registered. The pin of `bin-registrar-manager` is updated for this (`sudo ./voipbin update all`).
 - The install checks pass again: the schema table list now covers all 28 services with embedded migrations, and `VOIPBIN_SANDBOX_DEV_SEED` is recognized by the `.env.template` sync check as a template-only switch.
 - A refused outgoing call now answers with a reason (destination not in the whitelist, identity verification, no route, no source number, balance) instead of a generic error, and creating a call while no route exists no longer restarts `call-manager`. The pins of `bin-api-manager`, `bin-call-manager` and `bin-number-manager` are updated for this (`sudo ./voipbin update all`). The destination whitelist is stored in lowercase: a whitelist saved earlier with uppercase country codes must be saved again.
 - `doctor.sh` no longer warns that `start.sh` will re-seed test data on an install that has the dev seed off (the default). Without `VOIPBIN_SANDBOX_DEV_SEED=true` in `.env` the missing `.test_data_initialized` marker is expected, so the `test-data` check now passes there. With the seed on it still warns.
