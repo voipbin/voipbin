@@ -1401,7 +1401,7 @@ Use `<commit>^`, not the commit itself, and keep the leading `./`: `git show <re
 | 14 | `docker compose pull` failed |
 | 15 | `migrate.sh` failed (including a missing script) |
 | 16 | `docker compose up -d` failed |
-| 17 | Verification: a container is unhealthy, restarting, stopped or still starting, or the containers could not be read (names are printed; the API ping is still attempted) |
+| 17 | Verification: a container is unhealthy, restarting, stopped or still starting, the containers could not be read, or Komodo is not healthy (names are printed; the API ping is still attempted) |
 | 18 | Verification: no problem containers, but the api-manager `/ping` failed |
 | 19 | Verification: problem containers and a failed api-manager `/ping` |
 | 21 | Komodo is not available (installs set up with Komodo only): the check before the backup (`stage=komodo-preflight`; no backup was taken and no image pulled yet), the pull, `up` or the later convergence could not reach it. The message names the part that failed; see the Komodo section. A certificate value that cannot be synced in that first check ends the run with its own code (2 rejected value, 1 other failure) |
