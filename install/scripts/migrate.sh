@@ -255,13 +255,12 @@ fi
 log "compose network: $NETWORK"
 
 log "Waiting for MySQL to accept connections..."
-for i in $(seq 1 30); do
-    if docker exec "$DB_CONTAINER" sh -c "$MYSQL_IN_DB -e 'SELECT 1'" "$DB_USER" >/dev/null 2>&1; then
-        break
-    fi
-    [ "$i" = "30" ] && { err "MySQL not ready after 60s."; exit 1; }
-    sleep 2
-done
+if ! wait_for_db "$DB_CONTAINER"; then
+    db_wait_report "$DB_CONTAINER" || true
+    err "MySQL not ready: $(db_wait_reason)."
+    err "No database change was applied by this run. If the update command prints restore steps after this, they are not needed."
+    exit 1
+fi
 
 # --- 4. Create databases (idempotent; charset MUST match init_database.sh:
 #        utf8/utf8_general_ci. The MySQL 8 default utf8mb4 breaks several

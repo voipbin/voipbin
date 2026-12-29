@@ -1710,6 +1710,239 @@ db_schema_initialized() {
     return 0
 }
 
+# --- database wait (start.sh, migrate.sh, init_database.sh) -----------------
+# The first start of an empty volume initializes MySQL, which can take minutes.
+# The image runs a temporary server without TCP for that, so only a server that
+# answers on TCP counts as ready. A container that cannot stay up and a refused
+# root password do not fix themselves and fail early.
+DB_WAIT_LIMIT=600          # seconds, wall clock
+DB_WAIT_HEALTH_LIMIT=60    # seconds an "unhealthy" mark may take to clear
+DB_WAIT_RESTART_LIMIT=3    # restarts during the wait
+DB_WAIT_DOWN_LIMIT=5       # consecutive checks with the container not running
+DB_WAIT_AUTH_LIMIT=3       # consecutive checks with the password refused
+
+# The password is read from the CONTAINER environment, so it never appears on
+# the host argv.
+DB_WAIT_MYSQL_TCP='exec mysql -h127.0.0.1 --protocol=TCP --connect-timeout=5 -u"$0" -p"${MYSQL_ROOT_PASSWORD:-root_password}" -N -e "SELECT 1"'
+DB_WAIT_MYSQL_SOCKET='exec mysql --connect-timeout=5 -u"$0" -p"${MYSQL_ROOT_PASSWORD:-root_password}" -N -e "SELECT 1"'
+
+# Seams the tests replace so the wait runs without real sleeping.
+db_wait_sleep() { sleep "$1"; }
+db_wait_now() { date +%s; }
+
+# db_wait_probe <db-container> <script>
+# 0: the query answered. 2: the server refused the password or the host
+# (1045/1130). 3: the server answered with another error. 1: no server there
+# (client errors 2xxx, docker errors). DB_WAIT_PROBE_ERROR holds the error line.
+db_wait_probe() {
+    local out rc=0
+    DB_WAIT_PROBE_ERROR=""
+    out="$(docker exec "$1" sh -c "$2" root 2>&1)" || rc=$?
+    [[ $rc -ne 0 ]] || return 0
+    DB_WAIT_PROBE_ERROR="$(printf '%s\n' "$out" | grep -v 'Using a password' | tail -n 1 || true)"
+    case "$out" in
+        *"ERROR 1045"*|*"ERROR 1130"*) return 2 ;;
+    esac
+    if [[ "$out" =~ ERROR\ ([0-9]+) ]]; then
+        local code="${BASH_REMATCH[1]}"
+        if (( code < 2000 || code > 2999 )); then
+            return 3
+        fi
+    fi
+    return 1
+}
+
+# db_wait_inspect <db-container>
+# Sets DB_WAIT_STATUS ("missing" when there is no such container, "" when it
+# cannot be told), DB_WAIT_RESTARTS and DB_WAIT_HEALTH.
+db_wait_inspect() {
+    local out rc=0 status="" restarts="" health="" rest=""
+    DB_WAIT_STATUS=""
+    DB_WAIT_RESTARTS=""
+    DB_WAIT_HEALTH=""
+    out="$(docker inspect -f '{{.State.Status}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$1" 2>&1)" || rc=$?
+    if [[ $rc -ne 0 ]]; then
+        case "${out,,}" in
+            *"no such object"*|*"no such container"*) DB_WAIT_STATUS="missing" ;;
+        esac
+        return 0
+    fi
+    read -r status restarts health rest <<< "$out" || true
+    case "$status" in
+        running|created|restarting|removing|exited|dead|paused)
+            DB_WAIT_STATUS="$status"
+            DB_WAIT_RESTARTS="$restarts"
+            DB_WAIT_HEALTH="$health"
+            ;;
+    esac
+    return 0
+}
+
+# wait_for_db <db-container>
+# Returns 0 as soon as the database is ready. Otherwise returns 1 and sets
+# DB_WAIT_FAILURE to "container", "auth" or "timeout".
+wait_for_db() {
+    local container="$1" start now base="" down=0 auth=0 tcp_rc sock_rc
+    local tries=0 dots=false tcp_error=""
+    DB_WAIT_FAILURE=""
+    DB_WAIT_LAST_ERROR=""
+    DB_WAIT_STATUS=""
+    DB_WAIT_RESTARTS=""
+    DB_WAIT_HEALTH=""
+    DB_WAIT_SERVER_ANSWERED=0
+    start="$(db_wait_now)"
+
+    while true; do
+        db_wait_inspect "$container"
+
+        if [[ "$DB_WAIT_RESTARTS" =~ ^[0-9]+$ ]]; then
+            [[ -n "$base" ]] || base="$DB_WAIT_RESTARTS"
+            if (( DB_WAIT_RESTARTS - base >= DB_WAIT_RESTART_LIMIT )); then
+                DB_WAIT_FAILURE="container"
+                break
+            fi
+        fi
+
+        case "$DB_WAIT_STATUS" in
+            missing|created|restarting|removing|exited|dead|paused)
+                auth=0
+                down=$((down + 1))
+                if (( down >= DB_WAIT_DOWN_LIMIT )); then
+                    DB_WAIT_FAILURE="container"
+                    break
+                fi
+                ;;
+            *)
+                down=0
+                tcp_rc=0
+                db_wait_probe "$container" "$DB_WAIT_MYSQL_TCP" || tcp_rc=$?
+                [[ $tcp_rc -ne 0 ]] || break
+                tcp_error="$DB_WAIT_PROBE_ERROR"
+                DB_WAIT_LAST_ERROR="$tcp_error"
+                if (( tcp_rc >= 2 )); then
+                    # A real server answers. The socket decides whether this
+                    # install only keeps root off TCP.
+                    DB_WAIT_SERVER_ANSWERED=1
+                    sock_rc=0
+                    db_wait_probe "$container" "$DB_WAIT_MYSQL_SOCKET" || sock_rc=$?
+                    [[ $sock_rc -ne 0 ]] || break
+                    if (( tcp_rc == 2 && sock_rc == 2 )); then
+                        auth=$((auth + 1))
+                    else
+                        auth=0
+                    fi
+                    if (( auth >= DB_WAIT_AUTH_LIMIT )); then
+                        DB_WAIT_FAILURE="auth"
+                        break
+                    fi
+                else
+                    auth=0
+                fi
+                ;;
+        esac
+
+        now="$(db_wait_now)"
+        if (( now - start >= DB_WAIT_LIMIT )); then
+            DB_WAIT_FAILURE="timeout"
+            break
+        fi
+        tries=$((tries + 1))
+        if (( tries == 2 )); then
+            [[ "$dots" != "true" ]] || echo ""
+            log_info "The first start initializes the database and can take several minutes (limit $((DB_WAIT_LIMIT / 60)) minutes)."
+        fi
+        echo -n "."
+        dots=true
+        db_wait_sleep 2
+    done
+
+    [[ "$dots" != "true" ]] || echo ""
+    [[ -z "$DB_WAIT_FAILURE" ]]
+}
+
+# wait_for_db_healthy <db-container>
+# `docker compose up -d` refuses to start dependents while the database is
+# marked unhealthy, and a long first initialization leaves that mark until the
+# next healthcheck. Never fails.
+wait_for_db_healthy() {
+    local container="$1" start now
+    db_wait_inspect "$container"
+    [[ "$DB_WAIT_HEALTH" == "unhealthy" ]] || return 0
+    log_info "Waiting for the database healthcheck to pass..."
+    start="$(db_wait_now)"
+    while [[ "$DB_WAIT_HEALTH" == "unhealthy" ]]; do
+        now="$(db_wait_now)"
+        if (( now - start >= DB_WAIT_HEALTH_LIMIT )); then
+            log_warn "The database answers queries but its healthcheck still reports unhealthy. Continuing."
+            log_warn "If the next step stops with 'dependency failed to start', check: docker inspect $container --format '{{json .State.Health}}'"
+            return 0
+        fi
+        db_wait_sleep 2
+        db_wait_inspect "$container"
+    done
+    return 0
+}
+
+# Short cause of the last wait_for_db failure (no double quotes: it goes into
+# a result line).
+db_wait_reason() {
+    case "${DB_WAIT_FAILURE:-}" in
+        container) echo "database container is not running properly" ;;
+        auth) echo "database rejected the root password" ;;
+        *) echo "database not ready after ${DB_WAIT_LIMIT}s" ;;
+    esac
+}
+
+# The log tail can echo configuration back, so the root password is masked
+# (bash substitution only, the value never goes on an argv).
+_db_wait_log_tail() {
+    local container="$1" line pw
+    local -a secrets=()
+    pw="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$container" 2>/dev/null | sed -n 's/^MYSQL_ROOT_PASSWORD=//p' | head -n 1)" || pw=""
+    [[ -z "$pw" ]] || secrets+=("$pw")
+    pw="$(get_env_var "${PROJECT_DIR:-.}/.env" MYSQL_ROOT_PASSWORD 2>/dev/null)" || pw=""
+    [[ -z "$pw" ]] || secrets+=("$pw")
+    [[ -z "${MYSQL_ROOT_PASSWORD:-}" ]] || secrets+=("$MYSQL_ROOT_PASSWORD")
+    printf 'Last log lines of %s:\n' "$container"
+    { docker logs --tail 20 "$container" 2>&1 || true; } | while IFS= read -r line || [[ -n "$line" ]]; do
+        for pw in ${secrets[@]+"${secrets[@]}"}; do
+            line="${line//"$pw"/***}"
+        done
+        printf '    %s\n' "$line"
+    done
+}
+
+# db_wait_report <db-container>
+# What happened and what to do next, after wait_for_db failed. The advice comes
+# last, after any log lines.
+db_wait_report() {
+    local container="$1"
+    case "${DB_WAIT_FAILURE:-}" in
+        container)
+            _db_wait_log_tail "$container" || true
+            log_error "The database container is not staying up (state: ${DB_WAIT_STATUS:-unknown}, restarts: ${DB_WAIT_RESTARTS:-unknown})."
+            log_error "Read its log with 'docker logs $container', fix the cause, then run the same command again (guided install: sudo ./voipbin install --resume)."
+            ;;
+        auth)
+            log_error "MySQL is running but refuses the root password. Running the command again does not fix this."
+            log_error "Either MYSQL_ROOT_PASSWORD in .env differs from the one the existing database volume was created with,"
+            log_error "or the first initialization was interrupted. If you have the original .env, put its value back."
+            log_error "Only if nothing in the database is needed (this DELETES ALL DATA in it): sudo ./voipbin clean --volumes, then start again."
+            ;;
+        *)
+            if [[ -n "${DB_WAIT_LAST_ERROR:-}" ]]; then
+                printf 'Last MySQL error: %s\n' "$DB_WAIT_LAST_ERROR"
+            fi
+            if [[ "${DB_WAIT_SERVER_ANSWERED:-0}" == "1" ]]; then
+                log_error "The server answers but refuses the check."
+            else
+                log_error "It may still be initializing."
+            fi
+            log_error "Check 'docker logs $container', then run the same command again (guided install: sudo ./voipbin install --resume)."
+            ;;
+    esac
+}
+
 # --- schema completion gate (start.sh) ---------------------------------------
 
 # Seams the tests replace so the gate runs without real sleeping.

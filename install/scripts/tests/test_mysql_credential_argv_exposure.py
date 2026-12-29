@@ -14,19 +14,18 @@ for as long as the command runs.
 is only expanded by `sh` *inside the container*, against the container's
 own env).
 
-This test does NOT hand-copy that invocation -- it extracts the actual
-`wait_for_database()` docker-exec line and the actual `START_MYSQL_IN_DB`
-value straight out of scripts/start.sh at run time, so it tracks the real
-fixed code path and would also faithfully reproduce a regression if
-someone reverted the fix. It:
+The database wait now lives in scripts/common.sh (wait_for_db). This test
+does NOT hand-copy its invocation -- it sources common.sh and calls the real
+db_wait_probe() with the real DB_WAIT_MYSQL_TCP and DB_WAIT_MYSQL_SOCKET
+scripts, so it tracks the real code path and would reproduce a regression if
+the password were ever expanded on the host. It:
 
   1. Starts a disposable, uniquely-named MySQL container (never the live
-     sandbox's `voipbin-db`) with a freshly generated, non-literal test
+     stack's `voipbin-db`) with a freshly generated, non-literal test
      password.
-  2. Runs the extracted invocation with MYSQL_ROOT_PASSWORD exported in
-     the host env (as it realistically would be after `source .env`),
-     substituting `SELECT 1` for a `SELECT SLEEP(N)` so there's a window
-     to observe the running process.
+  2. Runs each probe with MYSQL_ROOT_PASSWORD exported in the host env (as it
+     realistically would be after `source .env`), substituting `SELECT 1` for
+     a `SELECT SLEEP(N)` so there's a window to observe the running process.
   3. While that command is in flight, repeatedly scans every host
      process's /proc/<pid>/cmdline (falls back to `ps -eo args` if /proc
      is unavailable) and asserts the test password string never appears.
@@ -35,14 +34,13 @@ someone reverted the fix. It:
 """
 import glob
 import os
-import re
 import secrets
 import subprocess
 import sys
 import time
 
 WORKTREE = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
-START_SH = os.path.join(WORKTREE, "scripts", "start.sh")
+COMMON_SH = os.path.join(WORKTREE, "scripts", "common.sh")
 CONTAINER = "voipbin-credtest-db"
 IMAGE = "mysql:8.0"
 SLEEP_SECONDS = 4
@@ -57,24 +55,6 @@ results = []
 def check(name, cond, detail=""):
     results.append((name, bool(cond)))
     print(f"  {'PASS' if cond else 'FAIL'}  {name}" + (f" ({detail})" if detail and not cond else ""))
-
-
-def extract_wait_for_database_invocation(src):
-    """Pull the real docker-exec line out of start.sh's wait_for_database()."""
-    idx = src.index("wait_for_database()")
-    body = src[idx: idx + 2000]
-    m = re.search(r"docker exec voipbin-db (.*?) &>/dev/null", body)
-    if not m:
-        raise AssertionError(
-            "could not find the docker exec invocation inside wait_for_database() "
-            "in scripts/start.sh -- has the function been restructured?"
-        )
-    return m.group(1)
-
-
-def extract_start_mysql_in_db(src):
-    m = re.search(r"^START_MYSQL_IN_DB='([^\n]*)'\s*$", src, re.M)
-    return m.group(1) if m else None
 
 
 def scan_host_processes_for(needle):
@@ -117,14 +97,12 @@ try:
     check("test MySQL container started", run.returncode == 0, run.stderr.strip())
 
     # --- wait for it to accept connections ---
-    # `mysqladmin ping` can succeed against the entrypoint's *temporary*
-    # bootstrap server before the real mysqld is up, giving a false-positive
-    # "ready" a moment before the final server (re)starts and briefly refuses
-    # auth. Poll with an actual authenticated query instead.
+    # Over TCP: the entrypoint's temporary bootstrap server only listens on
+    # the socket.
     ready = False
-    for _ in range(90):
+    for _ in range(180):
         p = subprocess.run(
-            ["docker", "exec", CONTAINER, "mysql", "-uroot", f"-p{TEST_PASSWORD}", "-e", "SELECT 1"],
+            ["docker", "exec", CONTAINER, "mysql", "-h127.0.0.1", "-uroot", f"-p{TEST_PASSWORD}", "-e", "SELECT 1"],
             capture_output=True, text=True,
         )
         if p.returncode == 0:
@@ -133,54 +111,45 @@ try:
         time.sleep(1)
     check("test MySQL container became ready", ready)
 
-    # --- extract the real fixed-code invocation from start.sh ---
-    src = open(START_SH).read()
-    invocation = extract_wait_for_database_invocation(src)
-    start_mysql_in_db = extract_start_mysql_in_db(src)
-
-    check(
-        "wait_for_database() invocation does not embed a raw ${MYSQL_ROOT_PASSWORD} "
-        "expansion directly in the docker-exec argv (i.e. it delegates to sh -c)",
-        "sh -c" in invocation,
-        invocation,
-    )
-
-    query_invocation = invocation.replace("SELECT 1", f"SELECT SLEEP({SLEEP_SECONDS})")
-    full_cmd = f"docker exec {CONTAINER} {query_invocation}"
-
     env = os.environ.copy()
     env["MYSQL_ROOT_PASSWORD"] = TEST_PASSWORD  # realistic: exported host-side after `source .env`
-    if start_mysql_in_db is not None:
-        env["START_MYSQL_IN_DB"] = start_mysql_in_db
 
-    proc = subprocess.Popen(
-        ["bash", "-c", full_cmd],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
+    # --- the real probe from common.sh, once per script it runs ---
+    for name in ("DB_WAIT_MYSQL_TCP", "DB_WAIT_MYSQL_SOCKET"):
+        shell = (
+            'source "$1"; '
+            f'db_wait_probe "$2" "${{{name}/SELECT 1/SELECT SLEEP({SLEEP_SECONDS})}}" '
+            '|| { echo "$DB_WAIT_PROBE_ERROR" >&2; exit 1; }'
+        )
+        started = time.time()
+        proc = subprocess.Popen(
+            ["bash", "-c", shell, "_", COMMON_SH, CONTAINER],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
 
-    leak = None
-    deadline = time.time() + SLEEP_SECONDS + 5
-    while proc.poll() is None and time.time() < deadline:
-        found = scan_host_processes_for(TEST_PASSWORD)
-        if found:
-            leak = found
-            break
-        time.sleep(0.1)
+        leak = None
+        deadline = time.time() + SLEEP_SECONDS + 10
+        while proc.poll() is None and time.time() < deadline:
+            found = scan_host_processes_for(TEST_PASSWORD)
+            if found:
+                leak = found
+                break
+            time.sleep(0.1)
 
-    stdout, stderr = proc.communicate(timeout=15)
+        stdout, stderr = proc.communicate(timeout=30)
 
-    check(
-        "test password never appears in any host process argv while the "
-        "mysql invocation is running",
-        leak is None,
-        leak or "",
-    )
-    check(
-        "the mysql query still succeeds (fix doesn't just hide the leak by "
-        "breaking auth)",
-        proc.returncode == 0,
-        f"rc={proc.returncode} stdout={stdout!r} stderr={stderr!r}",
-    )
+        check(
+            f"{name}: test password never appears in any host process argv while "
+            "the mysql invocation is running",
+            leak is None,
+            leak.replace(TEST_PASSWORD, "***") if leak else "",
+        )
+        check(
+            f"{name}: the query still succeeds and really ran (fix doesn't just hide "
+            "the leak by breaking auth)",
+            proc.returncode == 0 and time.time() - started >= SLEEP_SECONDS,
+            f"rc={proc.returncode} stderr={stderr!r}",
+        )
 
 finally:
     cleanup()

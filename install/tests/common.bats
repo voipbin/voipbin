@@ -1152,3 +1152,293 @@ exit 1
 
     [[ "$status" -eq 0 ]]
 }
+
+# =============================================================================
+# wait_for_db(): the database wait shared by start.sh, migrate.sh and
+# init_database.sh
+# =============================================================================
+
+# Fake docker and clock. Each probe/inspect call takes the next line of its
+# file; the last line repeats. The counters live in files because the probe
+# runs in a subshell.
+setup_db_wait() {
+    load_common
+    NOW=1000
+    SLEEPS=0
+    db_wait_now() { echo "$NOW"; }
+    db_wait_sleep() { NOW=$((NOW + $1)); SLEEPS=$((SLEEPS + 1)); }
+    echo "running 0 healthy" > "$TEST_TEMP_DIR/inspect"
+    echo "ok" > "$TEST_TEMP_DIR/tcp"
+    echo "ok" > "$TEST_TEMP_DIR/sock"
+    : > "$TEST_TEMP_DIR/argv"
+    docker() {
+        echo "$*" >> "$TEST_TEMP_DIR/argv"
+        case "$1" in
+            inspect)
+                if [[ "$*" == *Config.Env* ]]; then
+                    echo "MYSQL_ROOT_PASSWORD=container-secret-value"
+                    return 0
+                fi
+                case "$(db_fake_next inspect)" in
+                    NOSUCH) echo "Error: No such object: voipbin-db" >&2; return 1 ;;
+                    nosuch) echo "error: no such object: voipbin-db" >&2; return 1 ;;
+                    daemon) echo "failed to connect to the docker API: dial unix /x.sock: connect: no such file or directory" >&2; return 1 ;;
+                    *) db_fake_last inspect ;;
+                esac
+                ;;
+            exec)
+                local which=sock
+                [[ "$5" != *--protocol=TCP* ]] || which=tcp
+                local r
+                r="$(db_fake_next "$which")"
+                case "$r" in
+                    ok) echo 1 ;;
+                    *) echo "mysql: [Warning] Using a password on the command line interface can be insecure." >&2
+                       echo "ERROR $r (HY000): $which failure $r" >&2; return 1 ;;
+                esac
+                ;;
+            logs)
+                echo "boot line"
+                echo 'env dump \n container-secret-value and env-file-secret'
+                ;;
+        esac
+    }
+}
+
+db_fake_next() {
+    local f="$TEST_TEMP_DIR/$1" line
+    line="$(head -n 1 "$f")"
+    [[ "$(wc -l < "$f")" -le 1 ]] || sed -i 1d "$f"
+    echo "$line" > "$TEST_TEMP_DIR/$1.last"
+    echo "$line"
+}
+db_fake_last() { cat "$TEST_TEMP_DIR/$1.last"; }
+db_fake() { local f="$TEST_TEMP_DIR/$1"; shift; printf '%s\n' "$@" > "$f"; }
+
+run_db_wait() {
+    DB_RC=0
+    wait_for_db voipbin-db > "$TEST_TEMP_DIR/wait.out" 2>&1 || DB_RC=$?
+}
+
+@test "db wait: a ready database returns at once, without sleeping" {
+    setup_db_wait
+    run_db_wait
+    [[ "$DB_RC" -eq 0 ]]
+    [[ "$SLEEPS" -eq 0 ]]
+}
+
+@test "db wait: the temporary server (socket only) never counts as ready" {
+    setup_db_wait
+    db_fake tcp 2003
+    run_db_wait
+    [[ "$DB_RC" -eq 1 ]]
+    [[ "$DB_WAIT_FAILURE" == "timeout" ]]
+    [[ $((NOW - 1000)) -ge 600 && $((NOW - 1000)) -le 602 ]]
+    [[ "$DB_WAIT_SERVER_ANSWERED" == "0" ]]
+}
+
+@test "db wait: continues as soon as the real server answers" {
+    setup_db_wait
+    db_fake tcp 2003 2003 2003 ok
+    run_db_wait
+    [[ "$DB_RC" -eq 0 ]]
+    [[ "$SLEEPS" -eq 3 ]]
+    grep -q "can take several minutes" "$TEST_TEMP_DIR/wait.out"
+}
+
+@test "db wait: root kept off TCP still passes through the socket (1045, 1130, 3118)" {
+    setup_db_wait
+    local code
+    for code in 1045 1130 3118; do
+        db_fake tcp "$code"
+        run_db_wait
+        [[ "$DB_RC" -eq 0 ]]
+    done
+    [[ "$SLEEPS" -eq 0 ]]
+}
+
+@test "db wait: a refused password fails after 3 checks (1045 and 1130)" {
+    setup_db_wait
+    local code
+    for code in 1045 1130; do
+        SLEEPS=0
+        db_fake tcp "$code"
+        db_fake sock "$code"
+        run_db_wait
+        [[ "$DB_RC" -eq 1 ]]
+        [[ "$DB_WAIT_FAILURE" == "auth" ]]
+        [[ "$SLEEPS" -eq 2 ]]
+    done
+}
+
+@test "db wait: the refused-password count restarts after any other result" {
+    setup_db_wait
+    db_fake tcp 1045 1045 2003 1045 1045 ok
+    db_fake sock 1045
+    run_db_wait
+    [[ "$DB_RC" -eq 0 ]]
+}
+
+@test "db wait: another server error is not a refused password, and the TCP error is kept" {
+    setup_db_wait
+    db_fake tcp 3118
+    db_fake sock 1045
+    run_db_wait
+    [[ "$DB_WAIT_FAILURE" == "timeout" ]]
+    [[ "$DB_WAIT_SERVER_ANSWERED" == "1" ]]
+    [[ "$DB_WAIT_LAST_ERROR" == *"ERROR 3118"* ]]
+}
+
+@test "db wait: restarts during the wait fail early, an old restart count does not" {
+    setup_db_wait
+    db_fake tcp 2003
+    db_fake inspect "running 7 starting" "running 8 starting" "running 9 starting" "running 10 starting"
+    run_db_wait
+    [[ "$DB_WAIT_FAILURE" == "container" ]]
+    [[ "$SLEEPS" -eq 3 ]]
+
+    db_fake inspect "running 40 healthy"
+    db_fake tcp 2003 2003 ok
+    run_db_wait
+    [[ "$DB_RC" -eq 0 ]]
+}
+
+@test "db wait: a container that is missing or not running for 5 checks fails" {
+    setup_db_wait
+    local state
+    for state in NOSUCH nosuch "exited 0 none" "restarting 1 none" "created 0 none" "dead 0 none" "paused 0 none"; do
+        SLEEPS=0
+        db_fake inspect "$state"
+        run_db_wait
+        [[ "$DB_WAIT_FAILURE" == "container" ]]
+        [[ "$SLEEPS" -eq 4 ]]
+    done
+}
+
+@test "db wait: 4 checks not running, then running, passes" {
+    setup_db_wait
+    db_fake inspect "exited 0 none" "exited 0 none" "exited 0 none" "exited 0 none" "running 0 none"
+    run_db_wait
+    [[ "$DB_RC" -eq 0 ]]
+}
+
+@test "db wait: docker daemon errors and unknown inspect output are not a container fault" {
+    setup_db_wait
+    local state
+    for state in daemon stubnet "running x none"; do
+        db_fake inspect "$state"
+        db_fake tcp 2003 2003 2003 2003 2003 2003 2003 ok
+        run_db_wait
+        [[ "$DB_RC" -eq 0 ]]
+    done
+}
+
+@test "db wait: the password never reaches the docker argv" {
+    setup_db_wait
+    export MYSQL_ROOT_PASSWORD=host-secret-value
+    db_fake tcp 1045
+    db_fake sock 1045
+    run_db_wait
+    db_wait_report voipbin-db > /dev/null 2>&1
+    ! grep -q "host-secret-value\|container-secret-value" "$TEST_TEMP_DIR/argv"
+    unset MYSQL_ROOT_PASSWORD
+}
+
+@test "db healthy wait: nothing to wait for without an unhealthy mark" {
+    setup_db_wait
+    local state
+    for state in "running 0 healthy" "running 0 starting" "running 0 none" NOSUCH; do
+        db_fake inspect "$state"
+        wait_for_db_healthy voipbin-db > /dev/null
+    done
+    [[ "$SLEEPS" -eq 0 ]]
+}
+
+@test "db healthy wait: waits for the mark to clear" {
+    setup_db_wait
+    db_fake inspect "running 0 unhealthy" "running 0 unhealthy" "running 0 healthy"
+    wait_for_db_healthy voipbin-db > "$TEST_TEMP_DIR/h.out"
+    [[ "$SLEEPS" -eq 2 ]]
+    ! grep -q "Continuing" "$TEST_TEMP_DIR/h.out"
+}
+
+@test "db healthy wait: warns after 60s and carries on" {
+    setup_db_wait
+    db_fake inspect "running 0 unhealthy"
+    wait_for_db_healthy voipbin-db > "$TEST_TEMP_DIR/h.out"
+    [[ $((NOW - 1000)) -eq 60 ]]
+    grep -q "still reports unhealthy" "$TEST_TEMP_DIR/h.out"
+    ! grep -qi "initializ" "$TEST_TEMP_DIR/h.out"
+}
+
+@test "db wait report: timeout says whether the server answered" {
+    setup_db_wait
+    db_fake tcp 2003
+    run_db_wait
+    run db_wait_report voipbin-db
+    [[ "$output" == *"may still be initializing"* ]]
+    [[ "$output" == *"install --resume"* ]]
+
+    db_fake tcp 3118
+    db_fake sock 3118
+    run_db_wait
+    run db_wait_report voipbin-db
+    [[ "$output" == *"answers but refuses"* ]]
+    [[ "$output" == *"ERROR 3118"* ]]
+    [[ "$output" != *"initializing"* ]]
+}
+
+@test "db wait report: a refused password warns that removing the volume deletes data" {
+    setup_db_wait
+    db_fake tcp 1045
+    db_fake sock 1045
+    run_db_wait
+    run db_wait_report voipbin-db
+    [[ "$output" == *"does not fix this"* ]]
+    [[ "$output" == *"DELETES ALL DATA"* ]]
+    [[ "$output" != *"initializing."* ]]
+}
+
+@test "db wait report: the log tail masks the root password, advice comes last" {
+    setup_db_wait
+    create_env_file "MYSQL_ROOT_PASSWORD=env-file-secret"
+    db_fake inspect "restarting 3 none"
+    run_db_wait
+    run db_wait_report voipbin-db
+    [[ "$output" == *"boot line"* ]]
+    [[ "$output" != *"container-secret-value"* ]]
+    [[ "$output" != *"env-file-secret"* ]]
+    [[ "$output" == *'env dump \n *** and ***'* ]]
+    [[ "${lines[-1]}" == *"docker logs voipbin-db"* ]]
+}
+
+@test "db wait report: docker failures do not cut the advice short under set -e" {
+    run bash -c 'set -euo pipefail
+        source "$1"
+        docker() { return 1; }
+        DB_WAIT_FAILURE=container
+        db_wait_report voipbin-db
+        echo END' _ "$SCRIPTS_DIR/common.sh"
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *"not staying up"* ]]
+    [[ "$output" == *"END"* ]]
+}
+
+@test "db wait reasons differ per cause and carry no double quote" {
+    load_common
+    local f r seen=""
+    for f in timeout container auth; do
+        DB_WAIT_FAILURE="$f"
+        r="$(db_wait_reason)"
+        [[ "$r" != *'"'* ]]
+        [[ "$seen" != *"|$r|"* ]]
+        seen="$seen|$r|"
+    done
+}
+
+@test "start.sh, migrate.sh and init_database.sh all use the shared database wait" {
+    local f
+    for f in start.sh migrate.sh init_database.sh; do
+        grep -q 'wait_for_db "\?\(voipbin-db\|\$DB_CONTAINER\)' "$SCRIPTS_DIR/$f"
+    done
+}

@@ -65,25 +65,15 @@ log_step() {
     echo -e "${BLUE}[STEP]${NC} $1"
 }
 
-# Wait for MySQL to be ready (with actual connection test, not just ping)
+# Wait for MySQL to be ready. The rule lives in common.sh (wait_for_db).
 wait_for_mysql() {
-    local max_attempts=30
-    local attempt=1
-
     log_info "Waiting for MySQL to be ready..."
-    while [ $attempt -le $max_attempts ]; do
-        # Use actual SELECT query to verify root authentication works
-        if docker exec voipbin-db sh -c "$IN_DB_MYSQL -e 'SELECT 1'" root &>/dev/null; then
-            log_info "MySQL is ready!"
-            return 0
-        fi
-        echo -n "."
-        sleep 2
-        attempt=$((attempt + 1))
-    done
-
-    echo ""
-    log_error "MySQL did not become ready in time"
+    if wait_for_db voipbin-db; then
+        log_info "MySQL is ready!"
+        return 0
+    fi
+    log_error "MySQL did not become ready: $(db_wait_reason)"
+    db_wait_report voipbin-db
     return 1
 }
 

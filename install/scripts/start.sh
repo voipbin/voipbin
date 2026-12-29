@@ -17,14 +17,6 @@ PROJECT_DIR="${PROJECT_DIR:-$(dirname "$SCRIPT_DIR")}"
 # resolv.conf path (overridable so tests can stub host probes)
 RESOLV_CONF="${RESOLV_CONF:-/etc/resolv.conf}"
 
-# All mysql invocations against voipbin-db read the password from the
-# CONTAINER's env (MYSQL_ROOT_PASSWORD, injected via docker-compose.yml)
-# inside a `sh -c`, never on the host's `docker exec` argv — the naive
-# `-p"${MYSQL_ROOT_PASSWORD:-root_password}"` substitution expands on the
-# HOST shell and puts the real password in `docker exec`'s argv, visible to
-# any local user via `ps aux`. Matches migrate.sh's MYSQL_IN_DB idiom.
-START_MYSQL_IN_DB='exec mysql -u"$0" -p"${MYSQL_ROOT_PASSWORD:-root_password}"'
-
 # Source common functions
 source "$SCRIPT_DIR/common.sh"
 
@@ -476,26 +468,29 @@ check_database_initialized() {
     return 1
 }
 
-# Wait for database to be ready (with actual connection test, not just ping)
+# Wait for database to be ready. The rule lives in common.sh (wait_for_db).
+# `up -d` follows, so an unhealthy mark left by a long initialization is
+# waited out as well.
 wait_for_database() {
     log_info "Waiting for database to be ready..."
-    local max_wait=60
-    local waited=0
-
-    while [ $waited -lt $max_wait ]; do
-        # Use actual SELECT query to verify root authentication works
-        if docker exec voipbin-db sh -c "$START_MYSQL_IN_DB -e 'SELECT 1'" root &>/dev/null; then
-            log_info "Database is ready!"
-            return 0
-        fi
-        echo -n "."
-        sleep 2
-        waited=$((waited + 2))
-    done
-
-    echo ""
-    log_error "Database did not become ready in time"
+    if wait_for_db voipbin-db; then
+        log_info "Database is ready!"
+        wait_for_db_healthy voipbin-db
+        return 0
+    fi
+    log_error "Database did not become ready: $(db_wait_reason)"
+    db_wait_report voipbin-db
     return 1
+}
+
+# Result line for a failed database wait. No next= for a refused password:
+# no single command fixes it.
+emit_db_wait_error() {
+    case "${DB_WAIT_FAILURE:-}" in
+        auth) emit_result error "reason=\"$(db_wait_reason)\"" ;;
+        container) emit_result error "reason=\"$(db_wait_reason)\" next=\"docker logs voipbin-db\"" ;;
+        *) emit_result error "reason=\"$(db_wait_reason)\" next=\"sudo ./voipbin start\"" ;;
+    esac
 }
 
 # Check if test data setup was already completed (using marker file)
@@ -831,8 +826,8 @@ main() {
     unset HOST_EXTERNAL_IP KAMAILIO_INTERNAL_ADDR
     compose_exec up -d db redis rabbitmq
 
-    # Wait for db to be healthy
-    wait_for_database || exit 1
+    # Wait for db to be ready
+    wait_for_database || { emit_db_wait_error; exit 1; }
 
     # Step 6: Initialize database if needed
     log_step "Checking database initialization..."
