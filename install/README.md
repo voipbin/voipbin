@@ -828,7 +828,7 @@ Talk is the workspace for agents:
 - Browser calls on your WebRTC extension: dialpad, call history, transfer, and recording
 - During a call, live interpretation between two languages, or a live transcript (the transcript is off while interpretation runs); both are kept in the call details afterwards
 - Colleagues' online status in the Agents list
-- Also on Android phones: see [voipbin/talk-release](https://github.com/voipbin/talk-release) for the APK (Android 8.0 or later)
+- Also on Android phones: see [voipbin/talk-release](https://github.com/voipbin/talk-release) for the APK (Android 8.0 or later). With a self-hosted server, version 0.0.2 or later receives calls only while the app is on the screen, with the screen on.
 
 #### Meet (Voice Conferencing)
 
@@ -1913,7 +1913,7 @@ The services read their provider keys from their container environment. You ente
 | `TELNYX_API_KEY` | message-manager, number-manager | Telnyx (SMS and phone numbers) |
 | `TELNYX_CONNECTION_ID`, `TELNYX_PROFILE_ID` | number-manager | Telnyx phone numbers (the connection id is needed to search, release and update numbers; the profile id is optional) |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_STATUS_CALLBACK_URL` | message-manager (all three), number-manager (the first two) | Twilio. `TWILIO_STATUS_CALLBACK_URL` is the public URL Twilio posts message delivery reports to, for example `https://<hook-host>/v1.0/messages/twilio` |
-| `FCM_SERVICE_ACCOUNT_FILE` | push-manager | Host path of a Firebase service account JSON file, for push notifications. Empty: push-manager runs and reports push as not configured. The file must exist: a path that does not exist makes Docker create a directory there |
+| `FCM_SERVICE_ACCOUNT_FILE` | push-manager | Host path of a Firebase service account JSON file, for push notifications. The published VoIPBin Talk APK cannot receive them, because it is built for another Firebase project. Answering a call from a push notification is not supported on a self-hosted server. If the variable is empty, push-manager runs and reports push as not configured. The file must exist: a path that does not exist makes Docker create a directory there |
 
 `MCP_SECRET_ENCRYPTION_KEYS` and `ENGINE_BASE_KEY_ENCRYPTION_KEYS` are not provider keys: they encrypt the MCP server secrets and the keys customers store for their own LLM endpoints inside ai-manager. `init.sh` generates them and keeps the values already in `.env`. A malformed value stops ai-manager from starting; an empty one lets it start with a warning, but those secrets then cannot be saved. A lost key cannot be recovered. The format is `<version>:<base64 of 32 random bytes>`, comma separated for several versions. To create one by hand: `printf '1:%s\n' "$(openssl rand -base64 32)"`. To rotate, add an entry with a higher version to the list (`1:<key1>,2:<key2>`): new data is encrypted with the highest version, and the older versions stay in the list so that what was stored under them can still be read. `POPPY_ENCRYPTION_KEYS` of poppy-manager has the same format and is described in [Poppy](#poppy-personal-agent-sign-in).
 
@@ -2005,7 +2005,7 @@ VoIPBin Install includes an AI voice agent framework powered by **Pipecat**, whi
 | `tts-manager` | voipbin-tts-mgr | Text-to-speech synthesis |
 | `interpret-manager` | (none) | Real-time call interpretation (translation) |
 | `rag-manager` | (none) | Knowledge base (needs real GCP credentials, see [Known Limitations](#known-limitations)) |
-| `push-manager` | (none) | Mobile push notifications (needs `FCM_SERVICE_ACCOUNT_FILE`) |
+| `push-manager` | (none) | Mobile push notifications (needs `FCM_SERVICE_ACCOUNT_FILE`; the published VoIPBin Talk APK cannot receive them) |
 
 #### Use Cases
 
