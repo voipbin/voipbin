@@ -1926,13 +1926,17 @@ db_wait_report() {
             fi
             _db_wait_log_tail "$container" || true
             log_error "The database container is not staying up (state: ${DB_WAIT_STATUS:-unknown}, restarts: ${DB_WAIT_RESTARTS:-unknown})."
+            case "${DB_WAIT_STATUS:-}" in
+                exited|created) log_error "If it was only stopped, start it: $(compose_hint up -d db)" ;;
+            esac
             log_error "Read its log with 'docker logs $container', fix the cause, then run the same command again (guided install: sudo ./voipbin install --resume)."
             ;;
         auth)
             log_error "MySQL is running but refuses the root password. Running the command again does not fix this."
             log_error "Either MYSQL_ROOT_PASSWORD in .env differs from the one the existing database volume was created with,"
             log_error "or the first initialization was interrupted. If you have the original .env, put its value back."
-            log_error "Only if nothing in the database is needed (this DELETES ALL DATA in it): sudo ./voipbin clean --volumes, then start again."
+            log_error "Only if none of this install's data is needed (this DELETES the database, call recordings, Redis and RabbitMQ data):"
+            log_error "sudo ./voipbin clean --volumes, then start again."
             ;;
         *)
             if [[ -n "${DB_WAIT_LAST_ERROR:-}" ]]; then

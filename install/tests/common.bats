@@ -1396,7 +1396,7 @@ run_db_wait() {
     run_db_wait
     run db_wait_report voipbin-db
     [[ "$output" == *"does not fix this"* ]]
-    [[ "$output" == *"DELETES ALL DATA"* ]]
+    [[ "$output" == *"DELETES the database, call recordings"* ]]
     [[ "$output" != *"initializing."* ]]
 }
 
@@ -1423,6 +1423,19 @@ run_db_wait() {
     [[ "$status" -eq 0 ]]
     [[ "$output" == *"not staying up"* ]]
     [[ "$output" == *"END"* ]]
+}
+
+@test "db wait report: a stopped container is told how to start it" {
+    setup_db_wait
+    db_fake inspect "exited 0 none"
+    run_db_wait
+    run db_wait_report voipbin-db
+    [[ "$output" == *"If it was only stopped, start it: "*"up -d db"* ]]
+
+    db_fake inspect "restarting 3 none"
+    run_db_wait
+    run db_wait_report voipbin-db
+    [[ "$output" != *"only stopped"* ]]
 }
 
 @test "db wait report: a missing container is not told to read its log" {
