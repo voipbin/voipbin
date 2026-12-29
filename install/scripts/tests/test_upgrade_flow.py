@@ -447,9 +447,10 @@ def verify_run(at, ping=lambda now: True, services=None, ping_seconds=0, fail=la
             return r
         words = " ".join(cmd)
         what = "config" if "config --services" in words else "ps" if "compose ps" in words else "inspect"
-        if fail(what, clock.now):
+        failed = fail(what, clock.now)
+        if failed:
+            # docker prints what it could next to the error
             r.returncode, r.stderr = 1, "boom"
-            return r
         now = at(clock.now)
         if what == "config":
             r.stdout = "\n".join(every)
@@ -457,6 +458,8 @@ def verify_run(at, ping=lambda now: True, services=None, ping_seconds=0, fail=la
             r.stdout = "\n".join(c["name"] for c in now)
         else:
             r.stdout = json.dumps([inspect_json(c) for c in now if c["name"] in cmd])
+        if failed == "garbled":
+            r.returncode, r.stdout = 0, r.stdout[:-3]
         return r
 
     def rc_(cmd, **kw):
@@ -533,6 +536,12 @@ expect("C20b still starting at the end fails",
 for what in ("config", "ps", "inspect"):
     expect(f"C21 a failing compose/docker {what} is a fault", verify_run(fine, fail=lambda w, now, what=what: w == what),
            17, 1, ("could not be checked",))
+expect("C21e inspect output that cannot be parsed is a fault",
+       verify_run(fine, fail=lambda w, now: "garbled" if w == "inspect" else False), 17, 1,
+       ("the docker inspect output could not be read",))
+expect("C21f readable only at the very end: not watched, so not fine",
+       verify_run([ct(restarts=9)], fail=lambda w, now: w == "inspect" and now < 120), 17, 1,
+       ("could not be watched for 30 seconds",))
 expect("C21b no containers at all is a fault", verify_run([], services=["voipbin-x"]), 17, 1, ("could not be checked",))
 expect("C21c a failure that passes is not", verify_run(fine, fail=lambda w, now: w == "inspect" and now < 15), 0, 0)
 r = verify_run(fine, fail=lambda w, now: w == "ps" and now >= 0, ping=lambda now: False)

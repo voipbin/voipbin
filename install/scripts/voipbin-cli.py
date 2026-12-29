@@ -7821,6 +7821,10 @@ Type 'registrar <subcommand> help' for more details.
             else:
                 bad = verdict["fail"] + [(n, "still starting") for n in verdict["starting"]]
             settled = not bad and now - history[0][0] >= UPDATE_STABLE_SECONDS
+            if last and not bad and now - history[0][0] < min(UPDATE_STABLE_SECONDS, timeout):
+                # readable only at the very end: nothing is known about restarts
+                verdict, error = None, f"the containers could not be watched for {UPDATE_STABLE_SECONDS} seconds"
+                bad = [("compose", error)]
             if last or settled:
                 progress("Waiting for api-manager to answer...")
                 ping_ok, network, curl_rc, code, curl_error = self._update_ping(project_dir)
