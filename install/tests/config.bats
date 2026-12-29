@@ -413,6 +413,14 @@ compose_service_block() {
     ' "$PROJECT_ROOT/docker-compose.yml.dist"
 }
 
+@test "docker-compose.yml.dist asterisk-call gets the same KAMAILIO_INTERNAL_ADDR as kamailio" {
+    local kam ast
+    kam="$(compose_service_block kamailio | sed -n 's/^      - KAMAILIO_INTERNAL_ADDR=//p')"
+    ast="$(compose_service_block asterisk-call | sed -n 's/^      - KAMAILIO_INTERNAL_ADDR=//p')"
+    [[ -n "$kam" ]]
+    [[ "$ast" == "$kam" ]]
+}
+
 @test "docker-compose.yml.dist timeline-manager has the shared DATABASE_DSN and waits for db" {
     local block
     block="$(compose_service_block timeline-manager)"
