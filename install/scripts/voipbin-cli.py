@@ -2234,6 +2234,38 @@ def classify_install_containers(containers, baseline, tts_unconfigured):
     return verdict
 
 
+# update verify: how long the containers must be watched without a restart
+UPDATE_STABLE_SECONDS = 30
+
+
+def classify_update_containers(history, tts_unconfigured):
+    """The `update all` verdict: classify_install_containers over the recent samples.
+
+    history: [(time, snapshot)], oldest first, the last one is now. A container
+    counts as restarting when it was seen restarting, or its RestartCount grew,
+    since the newest sample that is at least UPDATE_STABLE_SECONDS old; a
+    container that restarted before that and stayed up since is fine.
+    """
+    now, snapshot = history[-1]
+    first = 0
+    for i, (when, _snap) in enumerate(history):
+        if when <= now - UPDATE_STABLE_SECONDS:
+            first = i
+    baseline, restarting = {}, set()
+    for _when, snap in history[first:]:
+        for c in snap:
+            baseline.setdefault(c["name"], c["restart_count"])
+            if c["restarting"]:
+                restarting.add(c["name"])
+    current = [dict(c, restarting=c["name"] in restarting) for c in snapshot]
+    verdict = classify_install_containers(current, baseline, tts_unconfigured)
+    # A probe that cannot run says nothing, also before it turns unhealthy.
+    missing = {c["name"] for c in current if INSTALL_HEALTHCHECK_BINARY_MISSING in c["last_probe"]}
+    verdict["known"] += [n for n in verdict["starting"] if n in missing]
+    verdict["starting"] = [n for n in verdict["starting"] if n not in missing]
+    return verdict
+
+
 # =============================================================================
 # Configuration Management
 # =============================================================================
@@ -6230,22 +6262,35 @@ Type 'registrar <subcommand> help' for more details.
         print("                 sudo ./scripts/setup-dns.sh --uninstall")
         print("  The VoIP interfaces do not survive a reboot; 'sudo ./voipbin start' recreates them.")
 
-    def _install_inspect_containers(self, project_dir):
-        ids = subprocess.run(["docker", "compose", "ps", "-a", "-q"], cwd=project_dir,
-                             capture_output=True, text=True).stdout.split()
+    def _install_inspect_containers(self, project_dir, strict=False):
+        """docker inspect of the project's containers. A failing docker command
+        gives what it printed (possibly nothing); with strict it raises
+        RuntimeError instead."""
+        listed = subprocess.run(["docker", "compose", "ps", "-a", "-q"], cwd=project_dir,
+                                capture_output=True, text=True)
+        if strict and listed.returncode != 0:
+            raise RuntimeError("docker compose ps failed")
+        ids = listed.stdout.split()
         if not ids:
             return []
-        out = subprocess.run(["docker", "inspect"] + ids, capture_output=True, text=True).stdout
+        inspected = subprocess.run(["docker", "inspect"] + ids, capture_output=True, text=True)
+        if strict and inspected.returncode != 0:
+            raise RuntimeError("docker inspect failed")
         try:
-            data = json.loads(out or "[]")
+            data = json.loads(inspected.stdout or "[]")
         except json.JSONDecodeError:
+            if strict:
+                raise RuntimeError("the docker inspect output could not be read")
             return []
         result = []
         for c in data:
             state = c.get("State") or {}
             health = state.get("Health") or {}
             log = health.get("Log") or []
+            labels = (c.get("Config") or {}).get("Labels") or {}
             result.append({
+                "service": labels.get("com.docker.compose.service", ""),
+                "oneoff": labels.get("com.docker.compose.oneoff") == "True",
                 "name": (c.get("Name") or "").lstrip("/"),
                 "status": state.get("Status", ""),
                 "restarting": bool(state.get("Restarting")),
@@ -7396,7 +7441,7 @@ Type 'registrar <subcommand> help' for more details.
             print("              15 migrate, 16 up, 17-19 verify (containers / ping / both),")
             print("              21 Komodo not available (installs set up with Komodo)")
             print("  5. docker compose up -d    - recreate only containers whose digest changed")
-            print("  6. verify                  - poll container health (120s) + GET api-manager /ping")
+            print("  6. verify                  - watch the containers and api-manager /ping (up to 120s)")
             print(f"\n{yellow('No changes made.')} Run 'update all' without --check to upgrade.")
             return 0
 
@@ -7701,47 +7746,95 @@ Type 'registrar <subcommand> help' for more details.
             return RC_KOMODO_UNAVAILABLE
         return komodo_lib.ping(project_dir)
 
-    def _verify_stack(self, project_dir, timeout=120):
-        """Poll compose health until no container is starting/unhealthy, then
-        ping api-manager from a helper container on the compose network. The
-        ping runs even when containers are unhealthy. Returns True only when
-        both are fine; the exit code is recorded in self._verify_rc."""
+    def _update_snapshot(self, project_dir):
+        """The containers the update is judged on: those of the services that
+        docker-compose.yml declares for the active profiles, without one-off
+        `compose run` containers. Raises RuntimeError when they cannot be read."""
+        compose_env_apply(project_dir)
+        config = subprocess.run(["docker", "compose", "config", "--services"], cwd=project_dir,
+                                capture_output=True, text=True)
+        if config.returncode != 0:
+            raise RuntimeError("docker compose config failed")
+        services = set(config.stdout.split())
+        snapshot = [c for c in self._install_inspect_containers(project_dir, strict=True)
+                    if c["service"] in services and not c["oneoff"]]
+        if not snapshot:
+            raise RuntimeError("no containers of the active services were found")
+        return snapshot
+
+    def _update_ping(self, project_dir):
+        """One GET of api-manager /ping from a helper container on the compose
+        network (the bin-api-manager image may lack curl). Returns
+        (ok, network, curl exit code, HTTP code, last stderr line)."""
+        # Resolve the network the SAME way migrate.sh does: from the running db
+        # container's attachments (robust against COMPOSE_PROJECT_NAME overrides),
+        # falling back to the derived <project>_default name.
+        db_container = self.config.get("db_container", "voipbin-db")
+        network = run_cmd(
+            "docker inspect " + shlex.quote(db_container) +
+            " -f '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' 2>/dev/null"
+        )
+        network = network.strip().splitlines()[0].strip() if network and network.strip() else \
+            f"{self._compose_project_name(project_dir)}_default"
+        result = subprocess.run(
+            f"docker run --rm --network {shlex.quote(network)} curlimages/curl "
+            f"-sk -o /dev/null -w '%{{http_code}}' --max-time 15 https://api-manager:443/ping",
+            shell=True, capture_output=True, text=True, cwd=project_dir,
+        )
+        code = (result.stdout or "").strip()
+        ok = bool(result.returncode == 0 and code and code != "000")
+        error = result.stderr.strip().splitlines()[-1] if (result.stderr or "").strip() else ""
+        return ok, network, result.returncode, code, error
+
+    def _verify_stack(self, project_dir, timeout=120, clock=None, sleep=None):
+        """Watch the containers and ping api-manager until both are fine or
+        `timeout` seconds have passed; the state at the end decides.
+
+        Containers are judged like the install verification does (a healthcheck
+        binary that is missing from the image, or TTS without credentials, is
+        not a fault), after being watched for UPDATE_STABLE_SECONDS. The ping is
+        retried within the timeout and is sent at least once, also when
+        containers have problems. Returns True only when both are fine; the exit
+        code is recorded in self._verify_rc."""
+        clock = clock or time.monotonic
+        sleep = sleep or time.sleep
         self._verify_rc = 0
         self._verify_bad = 0
         self._verify_ping = "skipped"
-        deadline = time.time() + timeout
-        bad = []
-        while time.time() < deadline:
-            output = run_cmd("docker compose ps --format json 2>/dev/null")
-            entries = []
-            if output:
-                for line in output.strip().split("\n"):
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        parsed = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(parsed, list):
-                        entries.extend(parsed)
-                    else:
-                        entries.append(parsed)
-            bad = []
-            for e in entries:
-                name = e.get("Name") or e.get("Service") or "?"
-                # Containers WITHOUT a healthcheck have no/empty Health field -
-                # treat absent as OK.
-                health = (e.get("Health") or "").lower()
-                state = (e.get("State") or "").lower()
-                if health in ("starting", "unhealthy"):
-                    bad.append((name, health))
-                elif state == "restarting":
-                    bad.append((name, state))
-            if not bad:
-                break
-            print(f"\r  Waiting for {len(bad)} container(s) to become healthy... ", end="", flush=True)
-            time.sleep(5)
+
+        def progress(message):
+            print(f"\r  {message:<60}", end="", flush=True)
+
+        start = clock()
+        history = []
+        while True:
+            now = clock()
+            last = now - start >= timeout
+            verdict, error = None, ""
+            try:
+                history.append((now, self._update_snapshot(project_dir)))
+                verdict = classify_update_containers(history, self._install_tts_unconfigured)
+            except (RuntimeError, OSError) as e:
+                error = str(e)
+            if verdict is None:
+                bad = [("compose", error)]
+            else:
+                bad = verdict["fail"] + [(n, "still starting") for n in verdict["starting"]]
+            settled = not bad and now - history[0][0] >= UPDATE_STABLE_SECONDS
+            if last and not bad and now - history[0][0] < min(UPDATE_STABLE_SECONDS, timeout):
+                # readable only at the very end: nothing is known about restarts
+                verdict, error = None, f"the containers could not be watched for {UPDATE_STABLE_SECONDS} seconds"
+                bad = [("compose", error)]
+            if last or settled:
+                progress("Waiting for api-manager to answer...")
+                ping_ok, network, curl_rc, code, curl_error = self._update_ping(project_dir)
+                if last or ping_ok:
+                    break
+            elif bad:
+                progress(f"Waiting for {len(bad)} container(s)...")
+            else:
+                progress("Watching that the containers stay up...")
+            sleep(5)
         print()
 
         # Komodo is part of the stack on adopted installs: its core, database
@@ -7760,44 +7853,34 @@ Type 'registrar <subcommand> help' for more details.
 
         komodo_bad = self._verify_komodo_bad
         self._verify_bad = len(bad) + len(komodo_bad)
-        if bad:
+        if verdict is None:
+            print(f"  {red('✗')} The container state could not be checked: {error}")
+            print("  Check with: docker compose ps -a")
+        elif bad:
+            services = {c["name"]: c["service"] for c in history[-1][1]}
             print(f"  {red('✗')} Timed out after {timeout}s. Problem containers:")
             for name, why in bad:
-                print(f"    - {name}: {why}")
+                print(f"    - {name} (service {services[name]}): {why}")
             print("  Inspect why with: docker compose logs --tail 50 <service>")
-            print("  (The API ping below is still attempted so its result is visible.)")
         else:
-            print(f"  {green('✓')} All containers healthy (or no healthcheck defined)")
+            print(f"  {green('✓')} No problem containers ({len(history[-1][1])} checked)")
+        if verdict is not None:
+            if verdict["known"]:
+                print(f"  {yellow('!')} {len(verdict['known'])} containers have no healthcheck binary (known, not a fault)")
+            for name in verdict["optional"]:
+                print(f"  {yellow('!')} {name}: optional feature not configured "
+                      "(add or check the TTS provider credentials in .env, then 'sudo ./voipbin start')")
         for name, why in komodo_bad:
             print(f"  {red('✗')} {name}: {why}")
 
-        # API ping from a helper container on the compose network
-        # (the bin-api-manager image may lack curl).
-        # Resolve the network the SAME way migrate.sh does: from the running db
-        # container's attachments (robust against COMPOSE_PROJECT_NAME overrides),
-        # falling back to the derived <project>_default name.
-        db_container = self.config.get("db_container", "voipbin-db")
-        network = run_cmd(
-            "docker inspect " + shlex.quote(db_container) +
-            " -f '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' 2>/dev/null"
-        )
-        network = network.strip().splitlines()[0].strip() if network and network.strip() else \
-            f"{self._compose_project_name(project_dir)}_default"
-        print(f"  Pinging api-manager via network '{network}'...")
-        result = subprocess.run(
-            f"docker run --rm --network {shlex.quote(network)} curlimages/curl "
-            f"-sk -o /dev/null -w '%{{http_code}}' --max-time 15 https://api-manager:443/ping",
-            shell=True, capture_output=True, text=True, cwd=project_dir,
-        )
-        code = (result.stdout or "").strip()
-        ping_ok = result.returncode == 0 and code and code != "000"
+        print(f"  Pinged api-manager via network '{network}'")
         if ping_ok:
             print(f"  {green('✓')} api-manager /ping responded (HTTP {code})")
             self._verify_ping = "ok"
         else:
-            print(f"  {red('✗')} api-manager /ping failed (curl exit {result.returncode}, HTTP '{code or '-'}')")
-            if result.stderr:
-                print(f"    {result.stderr.strip().splitlines()[-1]}")
+            print(f"  {red('✗')} api-manager /ping failed (curl exit {curl_rc}, HTTP '{code or '-'}')")
+            if curl_error:
+                print(f"    {curl_error}")
             self._verify_ping = "fail"
         # 17 containers only, 18 ping only, 19 both (a container problem must
         # not mask an API outage).

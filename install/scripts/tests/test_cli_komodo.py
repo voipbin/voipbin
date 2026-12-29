@@ -25,6 +25,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 
 try:
     import yaml  # noqa: F401
@@ -74,8 +75,9 @@ case "$1 $2" in
   "info "*) exit 0;;
   "ps -a") cat "$T/docker_ps_all" 2>/dev/null; exit 0;;
   "volume ls") cat "$T/docker_volumes" 2>/dev/null; exit 0;;
-  "compose config") if [[ "$3" == "--services" ]]; then cat "$T/compose_services" 2>/dev/null; fi; exit 0;;
+  "compose config") if [[ "$3" == "--services" ]]; then cat "$T/compose_services" 2>/dev/null || echo app; fi; exit 0;;
   "compose ps")
+     if [[ "$3" == "-a" && "$4" == "-q" ]]; then echo "vfy-app"; exit 0; fi
      if [[ "$3" == "-q" ]]; then echo "cid-$4"; exit 0; fi
      if [[ "$3" == "--services" ]]; then cat "$T/ps_services" 2>/dev/null; exit 0; fi
      cat "$T/ps_status" 2>/dev/null; exit 0;;
@@ -83,6 +85,7 @@ case "$1 $2" in
      if [[ "$*" == *"--filter"* ]]; then cat "$T/docker_ps_stack" 2>/dev/null; else cat "$T/docker_ps" 2>/dev/null; fi
      exit 0;;
   "inspect cid-"*) echo healthy; exit 0;;
+  "inspect vfy-app") echo '[{"Name":"/app","Config":{"Labels":{"com.docker.compose.service":"app"}},"State":{"Status":"running"}}]'; exit 0;;
   "inspect voipbin-db") echo "proj"; exit 0;;
   "run --rm") echo 200; exit 0;;
   "exec -i") cat > /dev/null; exit 0;;
@@ -286,6 +289,35 @@ def in_dir(d):
         yield
     finally:
         os.chdir(prev)
+
+
+class FakeTime:
+    """`time` for the CLI module while it verifies: sleep() advances the clock."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def time(self):
+        return self.now
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+@contextlib.contextmanager
+def fake_time():
+    real = CLI.time
+    CLI.time = FakeTime()
+    try:
+        yield
+    finally:
+        CLI.time = real
 
 
 def new_cli():
@@ -660,7 +692,7 @@ def run_resumed(d, fake, hook, scripts=True):
     K_hook = K.HOOK_COMMAND
     K.HOOK_COMMAND = hook
     try:
-        with in_dir(d):
+        with in_dir(d), fake_time():
             out = capture(cli.cmd_update, ["all", "--resume-from=pull", "--backup-ts=t1"])
     finally:
         K.HOOK_COMMAND = K_hook
@@ -747,7 +779,7 @@ def group_verify():
     for label, patch, names in cases:
         d = update_project("g4_verify", True)
         cli = new_cli()
-        with Fake() as fake, in_dir(d):
+        with Fake() as fake, in_dir(d), fake_time():
             fake.health.update(patch)
             _rv, out = capture(lambda: cli._verify_stack(d, timeout=1))
             rc = cli._verify_rc
@@ -758,7 +790,7 @@ def group_verify():
     docker_cfg(docker_fail=r"^run ")
     d = update_project("g4_verify_both", True)
     cli = new_cli()
-    with Fake() as fake, in_dir(d):
+    with Fake() as fake, in_dir(d), fake_time():
         fake.health["core"] = "down"
         capture(lambda: cli._verify_stack(d, timeout=1))
         check("G4.16b Komodo problem and failed API ping: exit 19", cli._verify_rc == 19 and cli._verify_ping == "fail", (cli._verify_rc, cli._verify_ping))

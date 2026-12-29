@@ -1401,8 +1401,8 @@ Use `<commit>^`, not the commit itself, and keep the leading `./`: `git show <re
 | 14 | `docker compose pull` failed |
 | 15 | `migrate.sh` failed (including a missing script) |
 | 16 | `docker compose up -d` failed |
-| 17 | Verification: containers are starting, unhealthy or restarting (names are printed; the API ping is still attempted) |
-| 18 | Verification: containers are healthy but the api-manager `/ping` failed |
+| 17 | Verification: a container is unhealthy, restarting, stopped or still starting, the containers could not be read, or Komodo is not healthy (names are printed; the API ping is still attempted) |
+| 18 | Verification: no problem containers, but the api-manager `/ping` failed |
 | 19 | Verification: problem containers and a failed api-manager `/ping` |
 | 21 | Komodo is not available (installs set up with Komodo only): the check before the backup (`stage=komodo-preflight`; no backup was taken and no image pulled yet), the pull, `up` or the later convergence could not reach it. The message names the part that failed; see the Komodo section. A certificate value that cannot be synced in that first check ends the run with its own code (2 rejected value, 1 other failure) |
 | 64 | Unknown `update` subcommand |
@@ -1413,32 +1413,26 @@ and `update all` stops with 11 instead of continuing to the image update. `updat
 (only; not `update scripts` or `update images` on their own) ends with a
 `UPDATE_RESULT rc=<n> stage=<name> ...` line that summarizes the outcome.
 
-**17 is commonly seen with these images.** Two things cause it, and both are
-normal:
+**What the verification counts.** A healthy default install ends with 0. The
+last step watches the containers of the services that are active in
+`docker-compose.yml` and calls api-manager `/ping`, for at least 30 seconds and
+at most about two minutes. The state at the end decides: a container that
+restarted a few times right after the update and then stayed up for 30 seconds
+is fine. Two things are printed as notices and are not faults:
 
-- The container healthchecks of many services call `wget`, which the minimal
-  service images do not contain, so those containers report `unhealthy` even
-  though they are running. This was observed on installs with and without provider API keys.
-- Services that need external provider credentials keep restarting until the
-  keys are set.
+- The healthchecks of many services call `wget`, which the minimal service
+  images do not contain, so `docker ps` shows those containers as `unhealthy`
+  although they are running (`no healthcheck binary (known, not a fault)`).
+- `tts-manager` restarts until TTS provider credentials are set in `.env`
+  (`optional feature not configured`).
 
-So an `update all` normally ends with 17 and a successful ping. In that case
-the CLI still prints "Upgrade verification FAILED" with rollback options; do not
-follow them just because of a 17 whose cause is one of the two above. Confirm
-with `sudo ./voipbin doctor` and `sudo ./voipbin status`. To tell a missing
-healthcheck binary from a real fault, inspect a listed container:
-`docker inspect --format '{{.State.Status}} {{.RestartCount}} {{with .State.Health}}{{range .Log}}{{println .Output}}{{end}}{{end}}' <container>`
-and read its recent logs with `docker compose logs --tail 50 <service>`.
-A container that stays `running` with an unchanged restart count, whose health
-output says `executable file not found` and whose logs show no migration or
-database errors, is failing only its healthcheck. A container that is
-restarting, or whose logs show migration or database errors, is a real
-problem. A missing `wget` says nothing about whether the service itself
-works. `doctor` also reports these containers as failed and suggests a
-restart, which does not fix a missing `wget`. Run the inspect command twice,
-a minute apart, and compare the restart count. Codes 18 and 19 mean the API itself is down and are never normal.
-Services without a key can also delay the start, so `update all` may take
-longer to settle on such installs.
+So 17, 18 and 19 mean that something needs a look. Start with
+`sudo ./voipbin doctor` and, for each listed service,
+`docker compose logs --tail 50 <service>`. 18 and 19 mean the API did not answer.
+
+The check has limits. A service without a working healthcheck that is running
+but stuck is not noticed (only api-manager is called), and neither is one that
+exits less often than every 30 seconds.
 
 #### Data services on loopback and the Redis password
 
