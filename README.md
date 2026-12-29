@@ -85,7 +85,7 @@ The [guided install](install/README.md#guided-install-sudo-voipbin-install) runs
 - **Open the apps.** Internal mode serves the Admin Console at `http://admin.voipbin.test:3003`, Talk at `http://talk.voipbin.test:3005`, Meet at `http://meet.voipbin.test:3004`, and the API at `https://api.voipbin.test:8443`.
 - **Two modes.** An internal mode with a local test domain for development, and an external mode for a real domain with your own TLS certificate. See [Install Modes](install/README.md#install-modes).
 - **Your keys, your providers.** Connect your own carriers, and bring your own AI and speech provider keys (see [Provider keys](install/README.md#provider-keys)).
-- **Requirements in short.** Docker Engine with Docker Compose v2, and 15 GiB or more of free disk. Some features need your own Google Cloud or AWS credentials or other provider keys. The full list is below.
+- **Requirements in short.** Docker Engine with Docker Compose v2, and 15 GiB or more of free disk. Some features need your own Google Cloud service-account key, AWS credentials or other provider keys. The full list is below.
 
 <details>
 <summary><b>Requirements</b></summary>
@@ -94,7 +94,7 @@ The [guided install](install/README.md#guided-install-sudo-voipbin-install) runs
 - The installer also needs `curl`, `openssl`, `python3`, and `ss` (iproute2) on the host.
 - Internal mode uses mkcert certificates; `setup-host.sh` installs mkcert with apt if it is missing. On a distribution without apt, install mkcert first.
 - External mode needs a directly routable host (on-prem server, corporate LAN, or a cloud environment with multiple routable IPs) with separate IP addresses for the host, Kamailio, and RTPEngine. A single-public-IP cloud VM behind NAT is not supported yet.
-- File storage and knowledge bases need a Google Cloud project and service-account key. Text-to-speech playback and real-time transcription need Google Cloud or AWS credentials. Call interpretation needs a Google API key for translation, Google Cloud or AWS credentials for speech recognition, and an ElevenLabs key for the translated speech by default; for English and Spanish listeners the translated speech can run on the optional local speech sidecar instead.
+- File storage, knowledge bases, text-to-speech playback and transcription need a Google Cloud project and service-account key; AWS credentials or local speech sidecars do not replace the key file for speech. Call interpretation needs the same key file, a Google API key for translation, and an ElevenLabs key for the translated speech by default; for English and Spanish listeners the translated speech can run on the optional local speech sidecar instead.
 
 </details>
 
@@ -291,7 +291,7 @@ curl -X POST "$VOIPBIN_API/ais?accesskey=$VOIPBIN_ACCESSKEY" \
   }'
 ```
 
-Create a flow that answers a call, greets the caller, and hands the call to that assistant. On a self-hosted install, the `talk` action needs Google Cloud or AWS credentials.
+Create a flow that answers a call, greets the caller, and hands the call to that assistant. On a self-hosted install, the `talk` action needs a Google Cloud service-account key file (see [Provider keys](install/README.md#provider-keys)).
 
 ```bash
 curl -X POST "$VOIPBIN_API/flows?accesskey=$VOIPBIN_ACCESSKEY" \
