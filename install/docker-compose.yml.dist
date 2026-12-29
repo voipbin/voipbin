@@ -1417,7 +1417,7 @@ services:
     command: ./rag-manager
 
   registrar-manager:
-    image: voipbin/bin-registrar-manager@sha256:7baac3100ad97cfbf976d0cb8e79d2a1beec390a6f5f7d9ce9563f073f432346
+    image: voipbin/bin-registrar-manager@sha256:a856a9cced358114ca4a37521628c6754317cfc3c5fde5f7e50d52f55218e15e
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
