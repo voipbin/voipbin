@@ -1919,6 +1919,11 @@ db_wait_report() {
     local container="$1"
     case "${DB_WAIT_FAILURE:-}" in
         container)
+            if [[ "${DB_WAIT_STATUS:-}" == "missing" ]]; then
+                log_error "The database container $container does not exist."
+                log_error "Check the output above for why it was not created, then run the same command again (guided install: sudo ./voipbin install --resume)."
+                return 0
+            fi
             _db_wait_log_tail "$container" || true
             log_error "The database container is not staying up (state: ${DB_WAIT_STATUS:-unknown}, restarts: ${DB_WAIT_RESTARTS:-unknown})."
             log_error "Read its log with 'docker logs $container', fix the cause, then run the same command again (guided install: sudo ./voipbin install --resume)."

@@ -1340,8 +1340,9 @@ run_db_wait() {
     db_fake sock 1045
     run_db_wait
     db_wait_report voipbin-db > /dev/null 2>&1
-    ! grep -q "host-secret-value\|container-secret-value" "$TEST_TEMP_DIR/argv"
     unset MYSQL_ROOT_PASSWORD
+    run grep "host-secret-value\|container-secret-value" "$TEST_TEMP_DIR/argv"
+    [[ "$status" -eq 1 ]]
 }
 
 @test "db healthy wait: nothing to wait for without an unhealthy mark" {
@@ -1422,6 +1423,52 @@ run_db_wait() {
     [[ "$status" -eq 0 ]]
     [[ "$output" == *"not staying up"* ]]
     [[ "$output" == *"END"* ]]
+}
+
+@test "db wait report: a missing container is not told to read its log" {
+    setup_db_wait
+    db_fake inspect NOSUCH
+    run_db_wait
+    run db_wait_report voipbin-db
+    [[ "$output" == *"does not exist"* ]]
+    [[ "$output" != *"docker logs"* ]]
+}
+
+@test "db wait: not-running checks have to be consecutive" {
+    setup_db_wait
+    db_fake tcp 2003 2003 2003 ok
+    db_fake inspect "exited 0 none" "exited 0 none" "exited 0 none" "exited 0 none" "running 0 none" \
+        "exited 0 none" "exited 0 none" "exited 0 none" "exited 0 none" "running 0 none"
+    run_db_wait
+    [[ "$DB_RC" -eq 0 ]]
+}
+
+@test "db wait: a check without a probe breaks the refused-password streak" {
+    setup_db_wait
+    db_fake tcp 1045 1045 1045 ok
+    db_fake sock 1045
+    db_fake inspect "running 0 none" "running 0 none" "exited 0 none" "running 0 none"
+    run_db_wait
+    [[ "$DB_RC" -eq 0 ]]
+}
+
+@test "db wait: the limit is wall clock time, not a number of checks" {
+    setup_db_wait
+    db_fake tcp 2003
+    db_wait_sleep() { NOW=$((NOW + 100)); SLEEPS=$((SLEEPS + 1)); }
+    run_db_wait
+    [[ "$DB_WAIT_FAILURE" == "timeout" ]]
+    [[ "$SLEEPS" -eq 6 ]]
+}
+
+@test "db wait report: a password exported on the host is masked in the log tail" {
+    setup_db_wait
+    export MYSQL_ROOT_PASSWORD=env-file-secret
+    db_fake inspect "restarting 3 none"
+    run_db_wait
+    run db_wait_report voipbin-db
+    unset MYSQL_ROOT_PASSWORD
+    [[ "$output" != *"env-file-secret"* ]]
 }
 
 @test "db wait reasons differ per cause and carry no double quote" {

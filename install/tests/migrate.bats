@@ -487,7 +487,8 @@ run_migrate() {
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"MySQL not ready: database not ready after 600s."* ]]
     [[ "$output" == *"No database change was applied"* ]]
-    ! grep -q "CREATE DATABASE" "$DOCKER_LOG"
+    run grep "CREATE DATABASE" "$DOCKER_LOG"
+    [[ "$status" -eq 1 ]]
     grep -qF -- "chown -hR" "$CHOWN_LOG"
 }
 

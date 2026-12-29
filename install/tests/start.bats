@@ -1253,3 +1253,7 @@ redis_env() {
     [[ "$status" -eq 1 ]]
     [[ "$output" == *"report voipbin-db"* ]]
 }
+
+@test "database wait: main() reports the cause on the result line and exits 1" {
+    grep -qF 'wait_for_database || { emit_db_wait_error; exit 1; }' "$SCRIPTS_DIR/start.sh"
+}
