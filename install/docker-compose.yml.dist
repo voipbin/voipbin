@@ -402,7 +402,7 @@ services:
 
   # Asterisk Call Server - handles call routing and media
   asterisk-call:
-    image: voipbin/voip-asterisk-call@sha256:59c941f367c0d60ab2ebc72dfb225dfa9d601f5c2892ae2f46871b9bc33b9e48
+    image: voipbin/voip-asterisk-call@sha256:0fec78ca89394aad7a93643f50d0154c1f6dcbcc0a51c6a808f0b0e2e7db5768
     logging: *default-logging
     container_name: voipbin-ast-call
     restart: unless-stopped

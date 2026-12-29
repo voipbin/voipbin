@@ -30,6 +30,7 @@ records where this directory came from.)
 
 ### Changed
 
+- A SIP REFER sent by a phone's transfer button is now declined with `603 Decline` and the call continues. Before, it was answered as successful but a blind transfer did not happen. Attended transfers started from the phone are declined too. To transfer a call, use `POST /v1.0/transfers`. Existing installs get the change with `sudo ./voipbin update all`.
 - SIP authentication is stricter. Updating is recommended (`sudo ./voipbin update all`).
 - Poppy is served by its own service, `poppy-manager`, instead of webchat-manager. Addresses, issuers, API responses, existing sign-ins and the Admin console screens do not change. On its first start `poppy-manager` copies the Poppy data from the `webchat_poppy*` tables into its own `poppy_*` tables once; the old tables are kept. api-manager, conversation-manager and webchat-manager are updated to builds that belong to it, and the key re-encryption command is now `poppy-control poppy-key reencrypt` in `poppy-manager` (see Upgrade notes).
 - A WhatsApp conversation account no longer returns `provider_data.app_secret` in API responses or events, and an update that leaves a `provider_data` key out keeps the stored value (send an empty string to remove it). Accounts of type `line` or `sms` that hold data in `provider_data` return `{}` for it.
