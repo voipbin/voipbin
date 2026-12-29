@@ -386,45 +386,179 @@ c._update_scripts = lambda pd, check_only=False: True
 _, out, _ = quiet(c.cmd_update, ["all"])
 check("C13b unpinned update all with good scripts still updates images", imgs == ["images"], str(imgs))
 
-# ---- _verify_stack: ping runs even when containers are unhealthy ----
-PS_BAD = json.dumps({"Name": "voipbin-x", "Health": "unhealthy", "State": "running"})
-PS_OK = json.dumps({"Name": "voipbin-x", "Health": "healthy", "State": "running"})
+# ---- _verify_stack: the verdict at the end of the watch decides ----
+# A fake docker behind subprocess.run and a fake clock behind the module's
+# `time`, so no test waits. Containers are described per point in time.
+NO_WGET = 'OCI runtime exec failed: exec failed: exec: "wget": executable file not found in $PATH'
+TTS = "voipbin-tts-mgr"
+_REAL_TIME = time
 
 
-def verify_case(ps_line, ping_ok):
-    docker_runs = []
+class FakeTime:
+    """`time` for the CLI module: sleep() advances the clock, the rest is real."""
 
-    def rc_(cmd, **kw):
-        return ps_line if "compose ps" in cmd else ""
+    def __init__(self):
+        self.now = 0.0
 
-    class R:
-        returncode = 0 if ping_ok else 7
-        stdout = "200" if ping_ok else "000"
-        stderr = ""
+    def time(self):
+        return self.now
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def __getattr__(self, name):
+        return getattr(_REAL_TIME, name)
+
+
+def ct(name="voipbin-x", health="healthy", status="running", probe="", restarts=0, restarting=False,
+       service=None, oneoff=False):
+    return {"name": name, "service": service or name, "health": health, "status": status,
+            "probe": probe, "restarts": restarts, "restarting": restarting, "oneoff": oneoff}
+
+
+def inspect_json(c):
+    return {"Name": "/" + c["name"], "RestartCount": c["restarts"],
+            "Config": {"Labels": {"com.docker.compose.service": c["service"],
+                                  "com.docker.compose.oneoff": "True" if c["oneoff"] else "False"}},
+            "State": {"Status": c["status"], "Restarting": c["restarting"],
+                      "Health": {"Status": c["health"], "Log": [{"Output": c["probe"]}]}}}
+
+
+def verify_run(at, ping=lambda now: True, services=None, ping_seconds=0, fail=lambda what, now: False,
+               timeout=120):
+    """at: containers, or a function(now) -> containers. ping: function(now) -> answered.
+    fail(what, now): make the `config`, `ps` or `inspect` command fail."""
+    clock = FakeTime()
+    at = at if callable(at) else (lambda now, fixed=at: fixed)
+    every = services if services is not None else sorted({c["service"] for c in at(0)})
+    pings = []
 
     def run_(cmd, **kw):
-        docker_runs.append(cmd)
-        return R()
+        r = types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        if isinstance(cmd, str):
+            if "curlimages/curl" in cmd:
+                answered = ping(clock.now)
+                pings.append(clock.now)
+                clock.now += ping_seconds
+                r.returncode, r.stdout = (0, "200") if answered else (7, "000")
+            return r
+        words = " ".join(cmd)
+        what = "config" if "config --services" in words else "ps" if "compose ps" in words else "inspect"
+        if fail(what, clock.now):
+            r.returncode, r.stderr = 1, "boom"
+            return r
+        now = at(clock.now)
+        if what == "config":
+            r.stdout = "\n".join(every)
+        elif what == "ps":
+            r.stdout = "\n".join(c["name"] for c in now)
+        else:
+            r.stdout = json.dumps([inspect_json(c) for c in now if c["name"] in cmd])
+        return r
+
+    def rc_(cmd, **kw):
+        # `compose ps --format json` lists running containers only
+        if "compose ps" not in cmd:
+            return ""
+        return "\n".join(json.dumps({"Name": c["name"], "Health": c["health"], "State": c["status"]})
+                         for c in at(clock.now) if c["status"] != "exited")
 
     c = mkcli(tmp)
     c.config["db_container"] = "voipbin-db"
-    real_sleep = time.sleep
-    with mock.patch.object(m, "run_cmd", rc_), \
-            mock.patch.object(m.subprocess, "run", run_), \
-            mock.patch.object(m.time, "sleep", lambda s: real_sleep(0.25)):
-        res, out, err = quiet(c._verify_stack, tmp, 0.1)
-    return c, res, docker_runs, err
+    c._install_tts_unconfigured = lambda name: name == TTS
+    with mock.patch.object(m, "run_cmd", rc_), mock.patch.object(m.subprocess, "run", run_), \
+            mock.patch.object(m, "time", clock):
+        res, out, err = quiet(c._verify_stack, tmp, timeout)
+    return types.SimpleNamespace(res=res, rc=c._verify_rc, bad=c._verify_bad, ping=c._verify_ping,
+                                 out=out, err=err, pings=pings, seconds=clock.now)
 
 
-c, res, runs, err = verify_case(PS_BAD, True)
-check("C14 unhealthy container, ping ok -> False, rc 17, ping still attempted",
-      res is False and c._verify_rc == 17 and len(runs) == 1 and c._verify_ping == "ok", f"{res} {c._verify_rc} {runs} {err}")
-c, res, runs, err = verify_case(PS_BAD, False)
-check("C14b unhealthy + ping fail -> 19", res is False and c._verify_rc == 19 and c._verify_bad == 1, f"{c._verify_rc} {err}")
-c, res, runs, err = verify_case(PS_OK, False)
-check("C14c healthy + ping fail -> 18", res is False and c._verify_rc == 18, f"{c._verify_rc} {err}")
-c, res, runs, err = verify_case(PS_OK, True)
-check("C14d healthy + ping ok -> True, rc 0", res is True and c._verify_rc == 0, f"{c._verify_rc} {err}")
+def expect(name, r, rc, bad, contains=()):
+    check(name, r.err is None and r.res is (rc == 0) and r.rc == rc and r.bad == bad
+          and all(s in r.out for s in contains), f"rc={r.rc} bad={r.bad} err={r.err} out={r.out[-500:]}")
+
+
+sick = [ct(health="unhealthy", probe="connection refused")]
+fine = [ct()]
+
+r = verify_run(sick)
+expect("C14 unhealthy container, ping ok -> 17, ping still attempted", r, 17, 1,
+       ("voipbin-x (service voipbin-x): unhealthy", "api-manager /ping responded"))
+check("C14 ... only at the end of the timeout, and once", r.pings == [120] and r.seconds == 120, f"{r.pings} {r.seconds}")
+r = verify_run(sick, ping=lambda now: False)
+expect("C14b unhealthy + ping fail -> 19", r, 19, 1, ("/ping failed",))
+r = verify_run(fine, ping=lambda now: False)
+expect("C14c healthy + ping fail -> 18", r, 18, 0)
+check("C14c ... the ping is retried until the timeout", len(r.pings) > 5 and r.pings[-1] == 120, str(r.pings))
+r = verify_run(fine)
+expect("C14d healthy + ping ok -> 0", r, 0, 0, ("No problem containers (1 checked)",))
+check("C14d ... not before the containers were watched for 30 seconds", r.seconds == 30, str(r.seconds))
+
+# a default install: no wget in the image, TTS without credentials
+default_install = [ct("voipbin-api-mgr", health="unhealthy", probe=NO_WGET),
+                   ct("voipbin-call-mgr", health="starting", probe=NO_WGET),
+                   ct(TTS, status="restarting", health="unhealthy", restarting=True, restarts=7)]
+r = verify_run(default_install)
+expect("C18 missing healthcheck binary and TTS without credentials are not faults", r, 0, 0,
+       ("2 containers have no healthcheck binary (known, not a fault)",
+        "voipbin-tts-mgr: optional feature not configured"))
+check("C18 ... each notice once", r.out.count("known, not a fault") == 1 and r.out.count("optional feature") == 1, r.out)
+
+# restart loops
+r = verify_run(lambda now: fine + [ct("loop", health="starting", restarting=(now % 40 != 30), status="running"
+                                      if now % 40 == 30 else "restarting", restarts=5, probe=NO_WGET)])
+expect("C19 a restart loop fails also when it is seen running (backoff)", r, 17, 1, ("loop (service loop): restarting",))
+r = verify_run(lambda now: fine + [ct("loop", health="unhealthy", probe=NO_WGET, restarts=int(now // 25))])
+expect("C19b a growing restart count fails although always running", r, 17, 1, ("loop (service loop): restarting",))
+# one restart during a slow ping: the next poll is 45 seconds later
+r = verify_run(lambda now: fine + [ct("loop", restarts=int(now >= 50))], ping_seconds=40,
+               ping=lambda now: now >= 35)
+check("C19c a restart is seen also when a slow ping stretches the polls past 30 seconds",
+      r.rc == 0 and r.pings == [30, 105], f"rc={r.rc} {r.pings}")
+r = verify_run(lambda now: [ct(status="restarting" if now < 20 else "running", restarting=now < 20,
+                               restarts=min(int(now // 5) + 1, 4))])
+expect("C19d a container that restarted and then stayed up passes", r, 0, 0)
+r = verify_run(lambda now: [ct(health="unhealthy" if now < 60 else "healthy", probe="not ready")])
+expect("C19e a container that is unhealthy for a while passes", r, 0, 0)
+
+# other faults
+expect("C20 an exited container fails", verify_run([ct(status="exited", health="")]), 17, 1, ("exited",))
+expect("C20b still starting at the end fails",
+       verify_run([ct(health="starting", probe="not ready")]), 17, 1, ("still starting",))
+
+# the state cannot be read
+for what in ("config", "ps", "inspect"):
+    expect(f"C21 a failing compose/docker {what} is a fault", verify_run(fine, fail=lambda w, now, what=what: w == what),
+           17, 1, ("could not be checked",))
+expect("C21b no containers at all is a fault", verify_run([], services=["voipbin-x"]), 17, 1, ("could not be checked",))
+expect("C21c a failure that passes is not", verify_run(fine, fail=lambda w, now: w == "inspect" and now < 15), 0, 0)
+r = verify_run(fine, fail=lambda w, now: w == "ps" and now >= 0, ping=lambda now: False)
+expect("C21d unreadable state and no API -> 19", r, 19, 1)
+
+# a slow API
+r = verify_run(default_install, ping=lambda now: now >= 90)
+expect("C22 an API that answers within the timeout passes", r, 0, 0)
+check("C22 ... as soon as it answers", r.seconds == 90, str(r.seconds))
+
+# containers that are not judged
+others = [ct("proj-old-1", status="exited", health="", service="removed-service"),
+          ct("proj-localstt-1", status="exited", health="", service="localstt"),
+          ct("proj-api-run-1", status="exited", health="", service="voipbin-x", oneoff=True)]
+r = verify_run(fine + others, services=["voipbin-x"])
+expect("C23 orphan, inactive-profile and one-off containers are not judged", r, 0, 0, ("(1 checked)",))
+
+# the new-install collector keeps answering [] when docker fails
+with mock.patch.object(m.subprocess, "run",
+                       lambda cmd, **kw: types.SimpleNamespace(returncode=1, stdout="", stderr="boom")):
+    _got = mkcli(tmp)._install_inspect_containers(tmp)
+check("C24 install collector: a failing docker gives no containers, no error", _got == [], str(_got))
+with mock.patch.object(m.subprocess, "run",
+                       lambda cmd, **kw: types.SimpleNamespace(returncode=0, stdout="id1\nnot json", stderr="")):
+    _got = mkcli(tmp)._install_inspect_containers(tmp)
+check("C24b ... and unreadable inspect output too", _got == [], str(_got))
 
 # ---- main(): exit-code plumbing (check_root bypassed, CLI faked) ----
 class FakeCLI:
