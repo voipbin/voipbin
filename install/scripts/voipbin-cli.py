@@ -98,7 +98,9 @@ PROTECTED_PATHS = [
 # Printed with every advice to restore or to check out an older release.
 POPPY_SPLIT_HINT = ("Before restoring or going back past poppy-manager, read README.md, "
                     "'Poppy manager (existing installs)' (going back means removing that "
-                    "service from docker-compose.yml first).")
+                    "service from docker-compose.yml first). When going back to any release "
+                    "before the gemini-embedding-001 rag-manager, keep rag-manager on its new "
+                    "image: README.md, 'rag-manager embedding model (existing installs)'.")
 
 # Exit codes of `update` (non-interactive). 0 = success (including --check).
 RC_UNEXPECTED = 1

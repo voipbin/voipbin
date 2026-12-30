@@ -583,8 +583,8 @@ refs = K.compose_refs(INSTALL)
 derived = sorted(k for k in init_keys if k in refs and k not in K.ENV_HOST_ONLY and init_keys[k] != "")
 check("G3 KOMODO_REQUIRED_VARS equals the init.sh and compose derivation", sorted(K.KOMODO_REQUIRED_VARS) == derived,
       str(set(derived) ^ set(K.KOMODO_REQUIRED_VARS)))
-check("G3 43 required keys (internal), 39 without the four certificate keys (external)",
-      len(K.KOMODO_REQUIRED_VARS) == 43 and len(set(K.KOMODO_REQUIRED_VARS) - set(K.CERT_KEYS)) == 39)
+check("G3 42 required keys (internal), 38 without the four certificate keys (external)",
+      len(K.KOMODO_REQUIRED_VARS) == 42 and len(set(K.KOMODO_REQUIRED_VARS) - set(K.CERT_KEYS)) == 38)
 check("G3 the nine host-written keys are all required and in init.sh",
       len(K.ENV_HOST_WRITTEN) == 9 and set(K.ENV_HOST_WRITTEN) <= set(K.KOMODO_REQUIRED_VARS) and set(K.ENV_HOST_WRITTEN) <= set(init_keys))
 check("G3 host-only keys are not compose references", not (set(K.ENV_HOST_ONLY) & refs))
@@ -1240,7 +1240,7 @@ env_after = rd(p, ".env")
 raw_before = K.read_env_raw(os.path.join(p, ".env"))
 check("G16a normal state: exit 0, marker present, mode adopted", rv == 0 and K.mode(p) == "adopted", (rv, err))
 want_moved = set(CONTAINER_KEYS)
-check("G16a all 43 eligible keys became Variables (no empty, no ineligible)", set(vars_of()) == want_moved and "OPTIONAL_NOTE" not in vars_of()
+check("G16a all 42 eligible keys became Variables (no empty, no ineligible)", set(vars_of()) == want_moved and "OPTIONAL_NOTE" not in vars_of()
       and all(v for v in vars_of().values()), set(vars_of()) ^ want_moved)
 check("G16a values are stored as written, quotes included", SRV.variables["VOIPBIN__CLICKHOUSE_ADDRESS"]["value"] == '"quoted:9000"')
 check("G16a secret-looking names are is_secret", SRV.variables["VOIPBIN__JWT_KEY"]["is_secret"] and not SRV.variables["VOIPBIN__API_URL"]["is_secret"])
@@ -1427,8 +1427,8 @@ check("G16f marker present with .env still holding keys: no strip, no import", r
 # external mode: certificate keys empty
 p = provision_case(external=True)
 rv, out, err = run(K.provision, p)
-check("G16g external mode with empty certificate keys passes through to the marker (39 Variables)",
-      rv == 0 and K.mode(p) == "adopted" and len(vars_of()) == 39 and not (set(K.CERT_KEYS) & set(vars_of())), (rv, len(vars_of()), err))
+check("G16g external mode with empty certificate keys passes through to the marker (38 Variables)",
+      rv == 0 and K.mode(p) == "adopted" and len(vars_of()) == 38 and not (set(K.CERT_KEYS) & set(vars_of())), (rv, len(vars_of()), err))
 ext_env = env_without_container_keys().replace("DOMAIN_MODE=internal", "DOMAIN_MODE=external")
 ext_vals = dict((k, v) for k, v in all_vals.items() if k not in K.CERT_KEYS)
 p = provision_case(env=ext_env, variables=ext_vals)
@@ -1450,7 +1450,7 @@ fresh()
 rules_env = "\n".join([
     'JWT_KEY=""', "AMI_PASSWORD='  '", "AMI_USERNAME=a[[b", "BASE_DOMAIN=a]]b", "BASE_HOSTNAME=a\x01b", "CERTS_PATH=\"./certs\"",
     "CLICKHOUSE_ADDRESS=ok:9000", "RAG_TOP_K=" + "A" * 10000, "REGISTRAR_URL=" + "A" * 10001, "REGISTRAR_DOMAIN=  padded  ",
-    "COMPOSE_PROFILES=internal-dns", "DOMAIN_MODE=internal", "export GCP_REGION=us-central1", "NOT_IN_COMPOSE=1", ""])
+    "COMPOSE_PROFILES=internal-dns", "DOMAIN_MODE=internal", "export GCP_PROJECT_ID=my-project", "NOT_IN_COMPOSE=1", ""])
 p = make_project(env=rules_env)
 strip, values, error = K._plan_import(p)
 check("G16i plan: empty (including quoted empty and blank-only) values are not imported",
@@ -1458,7 +1458,7 @@ check("G16i plan: empty (including quoted empty and blank-only) values are not i
 check("G16i plan: values with [[, ]] or a control character are not imported", not ({"AMI_USERNAME", "BASE_DOMAIN", "BASE_HOSTNAME"} & set(values)))
 check("G16i plan: 10,000 characters is imported, 10,001 is not", "RAG_TOP_K" in values and "REGISTRAR_URL" not in values)
 check("G16i plan: quotes are kept in the stored value", values["CERTS_PATH"] == '"./certs"' and values["CLICKHOUSE_ADDRESS"] == "ok:9000")
-check("G16i plan: surrounding blanks are trimmed, the export prefix is accepted", values["REGISTRAR_DOMAIN"] == "padded" and values["GCP_REGION"] == "us-central1")
+check("G16i plan: surrounding blanks are trimmed, the export prefix is accepted", values["REGISTRAR_DOMAIN"] == "padded" and values["GCP_PROJECT_ID"] == "my-project")
 check("G16i plan: host-only keys and names compose does not use stay out", not ({"COMPOSE_PROFILES", "DOMAIN_MODE", "NOT_IN_COMPOSE"} & set(values)))
 check("G16i plan: strip lists exactly the imported .env keys", sorted(strip) == sorted(values))
 check("G16i value_problem: newline, tab, carriage return, DEL, empty", all(K.value_problem(v) for v in ("a\nb", "a\tb", "a\rb", "a\x7fb", "", " ")) and K.value_problem("ok") is None)

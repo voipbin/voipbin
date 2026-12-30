@@ -1375,7 +1375,7 @@ services:
     command: ./queue-manager
 
   rag-manager:
-    image: voipbin/bin-rag-manager@sha256:2eb4fe917d8f1989ec01922f12a99b49f9cd3835d8a0c33f0979c358e14b20a6
+    image: voipbin/bin-rag-manager@sha256:bab07f76308fc0e0651fb58d23150a317b804b675353499a4d14695b52c3fbff
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1389,24 +1389,24 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
-    # rag-manager was re-founded upstream: OpenAI embeddings + GCS .gob blobs ->
-    # Vertex AI embeddings + PostgreSQL/pgvector. Its Validate() hard-fails at
-    # boot on an empty RABBITMQ_ADDRESS, GCP_PROJECT_ID, GCP_REGION or
+    # rag-manager uses Vertex AI embeddings + PostgreSQL/pgvector. Its Validate()
+    # hard-fails at boot on an empty RABBITMQ_ADDRESS, GCP_PROJECT_ID or
     # POSTGRESQL_DSN, which is why init.sh writes non-empty placeholders for the
-    # GCP trio AND all three carry non-empty compose fallbacks below: an
+    # project and bucket AND both carry non-empty compose fallbacks below: an
     # existing install upgrading via `voipbin update all` keeps its old .env
-    # (which has GCP_PROJECT_ID= / GCP_BUCKET_NAME_MEDIA= as empty strings and
-    # no GCP_REGION at all), and compose's :- operator substitutes the fallback
-    # for empty-or-unset either way. These fallbacks are scoped to this service
+    # (which can have GCP_PROJECT_ID= / GCP_BUCKET_NAME_MEDIA= as empty
+    # strings), and compose's :- operator substitutes the fallback for
+    # empty-or-unset either way. These fallbacks are scoped to this service
     # block only - other consumers of the same vars keep their own semantics.
-    # Boot vs. function: with placeholder project/region/bucket and the
-    # dummy credential the service starts, but actual ingestion/query calls fail
-    # at Vertex AI / GCS until a real GCP project and service-account key are
+    # Embeddings are made in us-east4 unless GOOGLE_EMBEDDING_LOCATION is added
+    # to the list below (see README.md).
+    # Boot vs. function: with a placeholder project/bucket and the dummy
+    # credential the service starts, but actual ingestion/query calls fail at
+    # Vertex AI / GCS until a real GCP project and service-account key are
     # supplied.
     environment:
       - RABBITMQ_ADDRESS=amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@${RABBITMQ_HOST:-rabbitmq}:${RABBITMQ_PORT:-5672}
       - GCP_PROJECT_ID=${GCP_PROJECT_ID:-voipbin-placeholder}
-      - GCP_REGION=${GCP_REGION:-us-central1}
       - GCP_BUCKET_NAME_MEDIA=${GCP_BUCKET_NAME_MEDIA:-voipbin-placeholder-media}
       - POSTGRESQL_DSN=postgres://voipbin:${POSTGRES_PASSWORD}@postgres:5432/bin_manager?sslmode=disable
       - RAG_TOP_K=${RAG_TOP_K:-5}
