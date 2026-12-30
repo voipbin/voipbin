@@ -92,6 +92,8 @@ case "$1 $2" in
   "inspect voipbin-db") echo "proj"; exit 0;;
   "run --rm") echo 200; exit 0;;
   "exec -i") if [[ "$3" != voipbin-postgres ]]; then cat > /dev/null; exit 0; fi
+      if [[ -f "$T/alter_fail_later" && "$*" == *"read -r VB_PW"* ]]; then
+        if [[ -f "$T/altered" ]]; then cat > /dev/null; exit 1; fi; touch "$T/altered"; fi
       in="$T/pg_in.$$"; cat > "$in"; cat "$in" >> "$T/pg_stdin"; echo "PGSTDIN-END" >> "$T/pg_stdin"
       if [[ -s "$T/pg_stdin_fail" ]] && grep -qEf "$T/pg_stdin_fail" "$in"; then rm -f "$in"; exit 1; fi
       grep -q has_db "$in" && echo swapped-old; rm -f "$in"; exit 0;;
@@ -116,7 +118,7 @@ def docker_cfg(**files):
     """Set the content of the stub's data files (None removes the file)."""
     for name in ("docker_fail", "docker_ps_all", "docker_ps", "docker_volumes", "compose_services",
                  "ps_services", "ps_status", "docker_ps_stack", "redis_reply",
-                 "compose_json", "pg_stdin_fail", "pg_dump_partial"):
+                 "compose_json", "pg_stdin_fail", "pg_dump_partial", "alter_fail_later", "altered"):
         path = os.path.join(TMP, name)
         if name in files and files[name] is not None:
             with open(path, "w") as f:
@@ -1511,7 +1513,7 @@ def group_postgres():
               bool(res[0]) and os.path.getsize(dump) > 0 and stat.S_IMODE(os.stat(dump).st_mode) == 0o600
               and "postgres.dump" in json.load(open(os.path.join(b, "manifest.json")))["sizes"]
               and len(line) == 1 and "exec voipbin-postgres" in line[0] and '"${POSTGRES_USER:-postgres}"' in line[0]
-              and '"${POSTGRES_DB:-$u}"' in line[0] and "-Fc" in line[0], (out[-400:], line))
+              and '"${POSTGRES_DB:-$u}"' in line[0] and 'pg_dump -U "$u" -d "$d" -Fc' in line[0], (out[-400:], line))
     for label, cfg, want in (
             ("pg_dump fails", dict(compose_services="postgres\n", docker_fail="pg_dump"), "voipbin start postgres"),
             ("pg_dump fails after writing part of the dump", dict(compose_services="postgres\n", pg_dump_partial="1"),
@@ -1551,7 +1553,12 @@ def group_postgres():
               "never in an argument or the output" % adopted,
               PG_PASSWORD + "\n" in sql and SENTINEL not in log and SENTINEL not in out
               and 0 <= sql.find("log_min_error_statement = 'panic'") < sql.find("ALTER ROLE")
-              and sql.find("log_statement = 'none'") < sql.find("ALTER ROLE"), (sql[-600:], out[-300:]))
+              and 0 <= sql.find("log_statement = 'none'") < sql.find("ALTER ROLE")
+              and 0 <= sql.find("log_min_duration_statement = -1") < sql.find("ALTER ROLE"), (sql[-600:], out[-300:]))
+        psql_calls = [l for l in log.splitlines() if "exec psql" in l]
+        check("G12.5b adopted=%s: every psql call stops at the first error, so a failure is not read as success" % adopted,
+              psql_calls and all("-v ON_ERROR_STOP=1" in l for l in psql_calls)
+              and any("read -r VB_PW" in l for l in psql_calls), psql_calls)
         check("G12.6 adopted=%s: aligned %s" % (adopted, "before and after the convergence" if adopted else "once"),
               alters() == (2 if adopted else 1), alters())
         check("G12.7 adopted=%s: no temporary database is dropped after the swap, the locks are gone" % adopted,
@@ -1636,6 +1643,11 @@ def group_postgres():
         check("G12.20 adopted=%s: setting the password fails: not reported complete, run again (exit %d)" % (adopted, adopted),
               "Restore is not complete" in out and "Restore complete" not in out and cli.last_rc == int(adopted),
               (out[-500:], cli.last_rc))
+    d, ts = pg_env("g12_second", adopted=True, alter_fail_later="1")
+    cli, out, fake = pg_run(d, ts, True)
+    check("G12.20b the password is set, then setting it again after the convergence fails: not reported complete",
+          "Restore is not complete" in out and "Restore complete" not in out and cli.last_rc == 1,
+          (out[-500:], cli.last_rc))
     d, ts = pg_env("g12_conv", adopted=True)
     cli, out, fake = pg_run(d, ts, True, core_ok=False)
     check("G12.21 the convergence fails: the password was already set",

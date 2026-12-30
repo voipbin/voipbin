@@ -7580,7 +7580,7 @@ Type 'registrar <subcommand> help' for more details.
             print("  Recovery procedure:")
             print(f"    {POPPY_SPLIT_HINT}")
             print("    1. voipbin stop --all")
-            print(f"    2. {restore_hint}    (restores pre-upgrade schema + data)")
+            print(f"    2. {restore_hint}    (restores pre-upgrade schema + data; it names the data services to start first)")
             print("    3. git checkout <previous commit> -- docker-compose.yml.dist versions.lock.dist scripts/")
             print("       (pathspec-scoped: a bare 'git checkout <commit>' would revert this repo's")
             print("       ENTIRE tree and detach HEAD, not just install/'s files)")
