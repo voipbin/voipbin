@@ -60,6 +60,7 @@ records where this directory came from.)
 
 ### Fixed
 
+- The advice after a refused database password and the `clean --volumes` screens now name everything that gets deleted, including the PostgreSQL and ClickHouse databases; the advice also says where the password is on an install made with Komodo; and the database wait message no longer says that every wait is a first start.
 - A first install could stop with "Database did not become ready in time" although nothing was wrong: MySQL initializes an empty volume on the first start, which can take longer than the 60 seconds the scripts waited. `start.sh`, `scripts/migrate.sh` and `scripts/init_database.sh` now wait up to 10 minutes and continue as soon as the database is ready, and they no longer take the temporary server of the initialization for the real one. A database container that keeps restarting or a refused root password stops the wait early, and the message and the `VOIPBIN_START` reason say which of these it was.
 - A call to an extension could fail for up to a few minutes after its phone had registered: after registering again (restart, network change, app reconnect), or after registering following a call that was refused while it was not registered. The pin of `bin-registrar-manager` is updated for this (`sudo ./voipbin update all`).
 - The install checks pass again: the schema table list now covers all 28 services with embedded migrations, and `VOIPBIN_SANDBOX_DEV_SEED` is recognized by the `.env.template` sync check as a template-only switch.

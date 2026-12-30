@@ -1849,7 +1849,7 @@ wait_for_db() {
         tries=$((tries + 1))
         if (( tries == 2 )); then
             [[ "$dots" != "true" ]] || echo ""
-            log_info "The first start initializes the database and can take several minutes (limit $((DB_WAIT_LIMIT / 60)) minutes)."
+            log_info "Still waiting for the database (limit $((DB_WAIT_LIMIT / 60)) minutes). If this is the first start, it is being initialized, which can take several minutes."
         fi
         echo -n "."
         dots=true
@@ -1933,9 +1933,10 @@ db_wait_report() {
             ;;
         auth)
             log_error "MySQL is running but refuses the root password. Running the command again does not fix this."
-            log_error "Either MYSQL_ROOT_PASSWORD in .env differs from the one the existing database volume was created with,"
-            log_error "or the first initialization was interrupted. If you have the original .env, put its value back."
-            log_error "Only if none of this install's data is needed (this DELETES the database, call recordings, Redis and RabbitMQ data):"
+            log_error "Either MYSQL_ROOT_PASSWORD differs from the one the existing database volume was created with,"
+            log_error "or the first initialization was interrupted. If you have the original password, set MYSQL_ROOT_PASSWORD back to it"
+            log_error "(in .env; on a Komodo install in the Komodo Variable VOIPBIN__MYSQL_ROOT_PASSWORD, not in .env), then run: sudo ./voipbin start (guided install: sudo ./voipbin install --resume)"
+            log_error "Only if none of this install's data is needed (this DELETES the MySQL, PostgreSQL and ClickHouse databases, call recordings, Redis and RabbitMQ data):"
             log_error "sudo ./voipbin clean --volumes, then start again."
             ;;
         *)

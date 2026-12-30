@@ -76,6 +76,17 @@ teardown() {
 # clean.sh --volumes removes the test-data marker (design §2.7)
 # =============================================================================
 
+@test "clean.sh --help names every database that --volumes deletes" {
+    mock_command "docker" ""
+
+    run bash "$SCRIPTS_DIR/clean.sh" --help
+
+    [[ "$status" -eq 0 ]]
+    local flat
+    flat="$(echo "$output" | tr -s '[:space:]' ' ')"
+    [[ "$flat" == *"Remove docker volumes: MySQL, PostgreSQL and ClickHouse databases, call recordings, Redis and RabbitMQ data"* ]]
+}
+
 @test "clean.sh --volumes removes .test_data_initialized" {
     # MANDATORY isolation: docker stub + PROJECT_DIR=$TEST_TEMP_DIR — without
     # both, this test would wipe the developer's live volumes.
