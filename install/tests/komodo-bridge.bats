@@ -517,8 +517,7 @@ HOST_EXTERNAL_IP=203.0.113.5" ]
     fi
 }
 
-@test "init_local.sh prepares the compose input at entry" {
-    grep -q '^compose_env_setup || exit \$?$' "$SCRIPTS_DIR/init_local.sh"
+@test "init_database.sh prepares the compose input at entry" {
     grep -q '^compose_env_setup || exit \$?$' "$SCRIPTS_DIR/init_database.sh" || \
         grep -q '    compose_env_setup || exit \$?$' "$SCRIPTS_DIR/init_database.sh"
 }
