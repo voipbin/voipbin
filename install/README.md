@@ -1342,9 +1342,13 @@ docker exec voipbin-db sh -c "MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" mysql -uroot -
 command needs the `db` container to be running (`docker compose up -d db`).
 
 The steps below are the normal procedure for moving an install that already
-uses service-owned schemas to a later version. Before `update all` on an install
-made before the `gemini-embedding-001` `rag-manager`, read
-[rag-manager embedding model (existing installs)](#rag-manager-embedding-model-existing-installs).
+uses service-owned schemas to a later version.
+
+**Before you change anything, read the Upgrade notes in [CHANGELOG.md](CHANGELOG.md)**
+for every release newer than yours, `Unreleased` included. They start with an
+ordered list of what to do before `update all`, then `update all`, then what to do
+after it. Your local copy is the old one until you pull, so read the new one with
+`git fetch origin` and `git show origin/<branch>:install/CHANGELOG.md`.
 
 `docker-compose.yml` and `.env` are yours: `git pull` never changes them and
 the CLI never merges them automatically. Upstream changes arrive in
@@ -1354,13 +1358,21 @@ this `install/` directory. Use an `https://` remote: `sudo` does not forward
 `SSH_AUTH_SOCK`, so an SSH remote can fail to fetch when the CLI runs
 under `sudo`.
 
+The shape of an upgrade is below. The list in the Upgrade notes decides the order
+and which of its steps apply to your install.
+
 ```bash
 git fetch origin
-git diff HEAD..origin/<branch> -- docker-compose.yml.dist .env.template   # what changed upstream
-cp docker-compose.yml docker-compose.yml.pre-merge                         # keep copies before merging
-cp .env .env.pre-merge
-# Edit docker-compose.yml and .env by hand to adopt the changes shown above.
+git show origin/<branch>:install/CHANGELOG.md    # the ordered list; do its step 0 now
+sudo ./voipbin backup                            # plus the copies and notes of step 1
+git diff HEAD..origin/<branch> -- docker-compose.yml.dist .env.template   # what changed upstream; look before you pull
 git pull --ff-only origin <branch>
+```
+
+Then finish the preparation (steps 3 to 8 of the list: certificate,
+`docker-compose.yml`, `.env`, checks, Komodo Variables), and only then:
+
+```bash
 sudo ./voipbin update all
 ```
 
@@ -1381,8 +1393,11 @@ The full `docker-compose.yml.dist` and `.env.template` diff is authoritative:
 re-read it for new services, healthchecks, volumes and settings instead of
 relying on a summary.
 
-For a file you edited, a 3-way merge can save work, for example:
-`git show origin/<branch>:install/docker-compose.yml.dist > /tmp/new.dist; git show HEAD:install/docker-compose.yml.dist > /tmp/old.dist; git merge-file docker-compose.yml /tmp/old.dist /tmp/new.dist`
+For a file you edited, compare it directly with the new template, see
+[Merging docker-compose.yml and .env](#merging-docker-composeyml-and-env). A 3-way
+merge is safe only when you know the commit whose template your file already
+reflects completely (after a pull, `HEAD` is not that commit):
+`git show <that commit>:install/docker-compose.yml.dist > /tmp/old.dist; git show origin/<branch>:install/docker-compose.yml.dist > /tmp/new.dist; git merge-file docker-compose.yml /tmp/old.dist /tmp/new.dist`
 (adjust the paths to where your checkout keeps `install/`, and review any
 conflict markers).
 
@@ -1391,6 +1406,75 @@ After the merge, `docker compose config -q` should print nothing. On a Komodo in
 To adopt only the image digest updates of `versions.lock.dist` without a full merge, run `COMPOSE_FILE=docker-compose.yml scripts/sync-compose-images.sh` (`update all` does this as one of its steps).
 
 On a Komodo install the container variables live in Komodo (and its copy `.env.komodo`) rather than in `.env`. `sudo ./voipbin env check` compares both files with `.env.template` and lists, by name only, the keys that are missing or unknown after a merge and an empty API certificate or key.
+
+#### Merging docker-compose.yml and .env
+
+These are steps 4 to 6 of the ordered list in the Upgrade notes of
+[CHANGELOG.md](CHANGELOG.md). The points below cover the changes from the first
+installs with service-owned schemas up to the `poppy-manager` and
+`gemini-embedding-001` `rag-manager` builds; for later changes, use the
+difference itself and the Upgrade notes of those releases. Run the commands in
+`install/`, after `git pull`.
+
+**`docker-compose.yml`.** If you never edited it, copy the template over it:
+`cp docker-compose.yml.dist docker-compose.yml`. If you edited it, or are not
+sure, run `diff docker-compose.yml docker-compose.yml.dist` and bring every
+difference over by hand. You are done when the difference shows only what you
+changed on purpose. `image:` lines differ until `update all` has synced them;
+once every service block is in your file you can sync them now with
+`COMPOSE_FILE=docker-compose.yml scripts/sync-compose-images.sh`. The two Poppy
+lines you may keep on `webchat-manager` (see
+[Poppy manager](#poppy-manager-existing-installs)) are an allowed difference. Do
+not use a git commit as the base of the comparison: `update all` pulls every
+time but changes only the image digests of your file, so `HEAD` can be ahead of
+what your file holds, and a merge from it drops changes without an error.
+
+Easy to miss (this is not the whole difference):
+
+- Whole service blocks your file does not have: `kamailio-proxy`,
+  `interpret-manager`, `push-manager`, `localstt`, `localtts` and
+  `poppy-manager`. Without them `update all` stops at the image sync. The
+  `localstt` and `localtts` blocks have to be there although they run only when
+  you turn their profiles on. If your file has no `x-logging` block at the top,
+  leave out the `logging` line of the copied blocks.
+- Provider key variables that were renamed: `ENGINE_KEY_CHATGPT` is now
+  `OPENAI_API_KEY`, `AUTHTOKEN_MESSAGEBIRD` is now `MESSAGEBIRD_API_KEY`,
+  `AUTHTOKEN_TELNYX` and `TELNYX_TOKEN` are now `TELNYX_API_KEY`, `TWILIO_SID` is
+  now `TWILIO_ACCOUNT_SID` and `TWILIO_TOKEN` is now `TWILIO_AUTH_TOKEN`. A line
+  left under an old name only makes that provider unavailable, and no check
+  reports it.
+- The voice AI provider keys of `pipecat-script-runner`.
+- `MAILGUN_WEBHOOK_SIGNING_KEY` of `email-manager`.
+- The Redis password, loopback ports and RTPEngine lines: step 3 of
+  [Data services on loopback and the Redis password](#data-services-on-loopback-and-the-redis-password).
+- `EXTERNAL_SIP_GATEWAY_FQDN_FOR_PSTN` of `route-manager`,
+  `PROVIDER_PROBE_TOKEN` of `kamailio`, `KAMAILIO_INTERNAL_ADDR` of
+  `asterisk-call`, and the `ulimits` blocks of `asterisk-call` and
+  `asterisk-conference`.
+
+If you need a `rag-manager` embedding location
+([rag-manager embedding model](#rag-manager-embedding-model-existing-installs)),
+add that line after the merge: copying the template over your file removes it.
+
+**`.env`.** A Komodo install keeps these values as Komodo Variables
+`VOIPBIN__<name>` instead. Do **not** run `init.sh --yes` or `--force-reinit` to
+add them: they also regenerate the database passwords. Make sure the file ends
+with a newline before you append a line. Add or change what applies to you (edit the line of a key that is already there, do not add a second one):
+
+| Key | When | Value |
+|---|---|---|
+| `DOMAIN_NAME_EXTENSION`, `REGISTRAR_DOMAIN` | the suffix was `registrar.` | `reg.<BASE_DOMAIN>` |
+| `KAMAILIO_PROBE_TOKEN` | missing or empty | the output of `openssl rand -hex 16` |
+| `POPPY_ENCRYPTION_KEYS` | missing or empty | `1:` followed by the output of `openssl rand -base64 32` |
+| `MCP_SECRET_ENCRYPTION_KEYS`, `ENGINE_BASE_KEY_ENCRYPTION_KEYS` | missing or empty | the same format, a different value for each |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | you use Twilio | the values of the old `TWILIO_SID` and `TWILIO_API_KEY` |
+| provider keys, `MAILGUN_WEBHOOK_SIGNING_KEY` | you changed a key in the database only, or use Mailgun webhooks | the current value: the services now read the environment only |
+| `REGISTRAR_URL` | still `wss://sip.<BASE_DOMAIN>:5066` | `wss://reg.<BASE_DOMAIN>` |
+| `RTPENGINE_LISTEN_HTTP`, `RTPENGINE_LISTEN_NG` | a bare port number | `127.0.0.1:<port>`, or delete the line |
+| `REDIS_PASSWORD` | only when the Redis lines of the template are in your `docker-compose.yml` | the output of `openssl rand -hex 32`; left empty, Redis stays without a password as before |
+
+Then `docker compose config -q` should print nothing (on a Komodo install run
+`export COMPOSE_ENV_FILES=.env,.env.komodo` first).
 
 #### Installs from before the `.dist` split
 
@@ -1453,6 +1537,8 @@ exits less often than every 30 seconds.
 
 #### Data services on loopback and the Redis password
 
+> **Upgrading now?** Follow the ordered list in the Upgrade notes of [CHANGELOG.md](CHANGELOG.md). While you prepare, skip the steps here that recreate the containers: `update all` does that.
+
 This version publishes MySQL, Redis and RabbitMQ on `127.0.0.1` only, binds the RTPEngine
 control sockets to `127.0.0.1`, and starts Redis with a password (`REDIS_PASSWORD`, read by
 every service that uses Redis). `docker-compose.yml` is yours and is not rewritten, so an install
@@ -1487,8 +1573,10 @@ Komodo: see the last paragraph):
    should no longer warn about `REDIS_PASSWORD`.
 
 The Kamailio image of this version is the first that reads `REDIS_CACHE_PASSWORD`; an older Kamailio
-image ignores it, so do step 3 together with `update all`, not before it. A password in `.env` with a
-compose file that does not use it is harmless.
+image ignores it, so do step 3 together with `update all`, not before it. A password in `.env` is
+harmless only while no service in `docker-compose.yml` sends it. The `poppy-manager` and
+`interpret-manager` blocks of this version do send `REDIS_PASSWORD`, and a Redis started without one
+refuses it, so add `REDIS_PASSWORD` only when the `redis` lines of step 3 are in your file too.
 
 After `sudo ./voipbin restore` of a backup taken before the Redis password existed the restored `.env` has no
 `REDIS_PASSWORD` and `restore` says so: the previous `.env` is kept as `.env.pre-restore`, copy its
@@ -1499,6 +1587,8 @@ Variable `VOIPBIN__REDIS_PASSWORD` (mark it secret, a random value of 64 hex cha
 UI, do step 3, run `sudo ./voipbin komodo setup` so the stack environment lists it, then `sudo ./voipbin start`.
 
 #### rag-manager embedding model (existing installs)
+
+> **Upgrading now?** Follow the ordered list in the Upgrade notes of [CHANGELOG.md](CHANGELOG.md). It places the location line and the dump below among the other steps.
 
 `rag-manager` (knowledge bases) now embeds text with Google's `gemini-embedding-001` on Vertex AI, in `us-east4` unless you set another location. The previous build used `text-embedding-004`, which Google retires on 2027-04-01, in `us-central1` by default, and read `GCP_REGION`. The new build does not read `GCP_REGION`.
 
@@ -1553,7 +1643,9 @@ Running the previous `rag-manager` image instead needs the PostgreSQL dump taken
 
 #### Poppy manager (existing installs)
 
-Poppy is now served by its own service, `poppy-manager`. **Every existing install has to add it to `docker-compose.yml` before the next `update all`, also when you do not use Poppy**: the version lock pins its image, so without the service `update all` stops at the image sync (`versions.lock pins voipbin/bin-poppy-manager, which docker-compose.yml never references`) and changes no container.
+> **Upgrading now?** Follow the ordered list in the Upgrade notes of [CHANGELOG.md](CHANGELOG.md). Run `update all` once, after the preparation of every entry, not right after the steps below.
+
+Poppy is now served by its own service, `poppy-manager`. **Every existing install has to add it to `docker-compose.yml` before the next `update all`, also when you do not use Poppy**: the version lock pins its image, so without the service `update all` stops at the image sync (`versions.lock pins voipbin/bin-poppy-manager, which docker-compose.yml never references`) and changes no container. The same happens for every other service the lock pins and your file lacks, see [Merging docker-compose.yml and .env](#merging-docker-composeyml-and-env).
 
 On a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` before any `docker compose` command here or in the restore sections below.
 
