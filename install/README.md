@@ -1515,17 +1515,25 @@ The conversion is finished when `pending` is 0. `failed` counts chunks that coul
 
 ##### Keeping the new rag-manager image when you go back
 
-If you go back to a release from before this `rag-manager` build, keep only `rag-manager` on the new image. Syncing the earlier `versions.lock.dist` puts the previous `rag-manager` image back, which cannot start on the migrated database and restarts over and over. So set the image again after the sync and **before** you start the services. Run this in `install/`, with `<previous commit>` being the commit of the release you go back to (`git log --oneline -- versions.lock.dist` lists them):
+If you go back to a release from before this `rag-manager` build, keep only `rag-manager` on the new image. Syncing the earlier `versions.lock.dist` puts the previous `rag-manager` image back, which cannot start on the migrated database and restarts over and over. So set the image again after the sync and **before** you start the services.
 
-```bash
-git checkout <previous commit> -- docker-compose.yml.dist versions.lock.dist scripts/
-COMPOSE_FILE="$PWD/docker-compose.yml" bash scripts/sync-compose-images.sh
-sed -i 's|voipbin/bin-rag-manager@sha256:[0-9a-f]*|voipbin/bin-rag-manager@sha256:bab07f76308fc0e0651fb58d23150a317b804b675353499a4d14695b52c3fbff|' docker-compose.yml
-grep 'bin-rag-manager@' docker-compose.yml
-sudo ./voipbin start
-```
+1. Take the previous files and set the image (run in `install/`). `previous` is the state just before this `rag-manager` build; to go further back, set it to that commit instead.
 
-The `grep` has to show the digest above before you run `start`. Run the `sed` and `grep` lines again after every later sync. The other services run their earlier builds, and no data is lost. Going back past `poppy-manager` has further steps, see [Poppy manager](#going-back-to-the-release-before-poppy-manager). If the new image never started (for example `update all` stopped before it recreated the containers), this start is its first one: add the location line above if you need it, and take the dump first if you have none. To return to the current release afterwards, run `git checkout HEAD -- docker-compose.yml.dist versions.lock.dist scripts/` and `sudo ./voipbin update all`.
+   ```bash
+   previous="$(git log --reverse --format=%H -S'sha256:bab07f76308fc0e0651fb58d23150a317b804b675353499a4d14695b52c3fbff' -- versions.lock.dist | head -n 1)^"
+   git checkout "$previous" -- docker-compose.yml.dist versions.lock.dist scripts/
+   COMPOSE_FILE="$PWD/docker-compose.yml" bash scripts/sync-compose-images.sh
+   sed -i 's|voipbin/bin-rag-manager@sha256:[0-9a-f]*|voipbin/bin-rag-manager@sha256:bab07f76308fc0e0651fb58d23150a317b804b675353499a4d14695b52c3fbff|' docker-compose.yml
+   grep 'bin-rag-manager@' docker-compose.yml
+   ```
+
+2. Only when the sync succeeded and the `grep` shows the digest above, start the services:
+
+   ```bash
+   sudo ./voipbin start
+   ```
+
+Run the `sed` and `grep` lines again after every later sync. The other services run their earlier builds, and no data is lost. Going back past `poppy-manager` has further steps, see [Poppy manager](#going-back-to-the-release-before-poppy-manager). If the new image never started (for example `update all` stopped before it recreated the containers), this start is its first one: add the location line above if you need it, and take the dump first if you have none. To return to the current release afterwards, run `git checkout HEAD -- docker-compose.yml.dist versions.lock.dist scripts/` and `sudo ./voipbin update all`.
 
 Running the previous `rag-manager` image instead needs the PostgreSQL dump taken before the upgrade and the `GCP_REGION` line in its `environment` list, and loses everything added to knowledge bases since the upgrade.
 
@@ -1658,13 +1666,13 @@ When it prints `0`, do this after `restore` has printed `Restore complete` (it r
 docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS poppy_poppies, poppy_keys, poppy_grants, poppy_authorization_codes, poppy_device_codes, poppy_refresh_tokens, poppy_data_imports, poppy_schema_migrations"'
 ```
 
-**If you also go back to the previous release** (the recovery after a failed `update all`), remove the new service before you sync the previous files, or the sync stops because `docker-compose.yml` still names `poppy-manager`: run `docker compose rm -sf poppy-manager`, delete its block from `docker-compose.yml`, and make sure `webchat-manager` has the two Poppy lines of step 6 of [Going back](#going-back-to-the-release-before-poppy-manager). Do not start the stack before that. Also keep `rag-manager` on its new image: after the sync and before you start, set it as described in [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back).
+**If you also go back to the previous release** (the recovery after a failed `update all`), remove the new service before you sync the previous files, or the sync stops because `docker-compose.yml` still names `poppy-manager`: run `docker compose rm -sf poppy-manager`, delete its block from `docker-compose.yml`, and make sure `webchat-manager` has the two Poppy lines of step 6 of [Going back](#going-back-to-the-release-before-poppy-manager). Do not start the stack before that. Also keep `rag-manager` on its new image: after the sync and before you start, run the `sed` and `grep` lines of [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back).
 
 Do **not** run `scripts/poppy-rollback.sql` after restoring such a backup: it would overwrite the restored data. On this release `poppy-manager` copies the restored data again. A newer backup needs none of this. If the backup is also older than Poppy, continue with the next section.
 
 #### Restoring a backup taken before Poppy
 
-`restore` imports the old data but does not remove the new Poppy tables, and it leaves your `docker-compose.yml` and `versions.lock` as they are. When the new services start on such a database, webchat-manager and conversation-manager stop on a failing migration. After `restore` and **before `voipbin start`** (also when you restored because `update all` failed and you go back to the older images), do this with the `db` container running. When you go back to older images, also [keep `rag-manager` on its new image](#keeping-the-new-rag-manager-image-when-you-go-back) before `voipbin start`:
+`restore` imports the old data but does not remove the new Poppy tables, and it leaves your `docker-compose.yml` and `versions.lock` as they are. When the new services start on such a database, webchat-manager and conversation-manager stop on a failing migration. After `restore` and **before `voipbin start`** (also when you restored because `update all` failed and you go back to the older images), do this with the `db` container running. When you go back to older images, also run the `sed` and `grep` lines of [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back) after the sync; do not start the services before you finish the steps below:
 
 1. Check the restored schema versions:
 
