@@ -245,7 +245,7 @@ parse_args() {
     fi
 
     # --web-reverse-proxy needs a real BYO certificate to terminate TLS for
-    # api/admin/meet/talk on the shared host IP (port 80/443, no per-service
+    # api/admin/meet/talk/hook on the shared host IP (port 80/443, no per-service
     # port suffix) - internal mode's mkcert/selfsigned certs only ever cover
     # the individual :3003/:3004/:3005/:8443 access pattern this flag exists
     # to replace, so requiring external+byo here avoids a confusing runtime
@@ -343,8 +343,8 @@ print_force_reinit_followup() {
     echo "  1. Delete the old extensions and recreate them via the API"
     echo "     (for the test customer: ./scripts/setup_test_customer.sh)"
     echo "  2. Recreate the services that cache domain configuration:"
-    echo "     $(compose_hint rm -fsv registrar-manager api-manager hook-manager customer-manager square-admin square-meet square-talk)"
-    echo "     $(compose_hint up -d registrar-manager api-manager hook-manager customer-manager square-admin square-meet square-talk)"
+    echo "     $(compose_hint rm -fsv registrar-manager api-manager hook-manager customer-manager square-admin square-meet square-talk conversation-manager)"
+    echo "     $(compose_hint up -d registrar-manager api-manager hook-manager customer-manager square-admin square-meet square-talk conversation-manager)"
     echo "     With --web-reverse-proxy also (reads the new Caddyfile): $(compose_hint restart web-proxy)"
     echo ""
 }
@@ -1045,7 +1045,7 @@ DOMAIN_MODE=$INIT_MODE
 COMPOSE_PROFILES=$INIT_COMPOSE_PROFILES
 # TLS_MODE: mkcert | selfsigned | byo
 TLS_MODE=$INIT_TLS_MODE
-# WEB_REVERSE_PROXY: true enables the Caddy reverse proxy so api/admin/meet/talk
+# WEB_REVERSE_PROXY: true enables the Caddy reverse proxy so api/admin/meet/talk/hook
 # are reachable without host port suffixes (external mode only, VOIP-1325)
 WEB_REVERSE_PROXY=$INIT_WEB_REVERSE_PROXY
 # SQUARE_BIND_ADDR: host bind address for admin/meet/talk's published ports.

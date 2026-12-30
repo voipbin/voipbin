@@ -806,3 +806,42 @@ PY
     # must not go back before it (the pin is a descendant of it).
     [[ "$tag" != 6aa5dd9b3bb96da4a235c629147966dc5f36ba51 ]]
 }
+
+# =============================================================================
+# Channel webhooks
+# =============================================================================
+
+service_block() {
+    awk -v svc="  $1:" '$0 == svc {on=1; next} on && /^  [a-zA-Z0-9_-]+:/ {exit} on' "$PROJECT_ROOT/$2"
+}
+
+@test "conversation-manager gets the public webhook address from BASE_DOMAIN, not from a new .env key" {
+    local block
+    block=$(service_block conversation-manager docker-compose.yml.dist)
+
+    [[ "$block" == *'- HOOK_PUBLIC_BASE_URL=https://hook.${BASE_DOMAIN:-voipbin.test}'* ]]
+    run grep -c 'HOOK_PUBLIC_BASE_URL' "$PROJECT_ROOT/.env.template"
+    [[ "$output" == "0" ]]
+}
+
+@test "hook-manager is published on loopback port 8480 only" {
+    local block
+    block=$(service_block hook-manager docker-compose.yml.dist)
+
+    [[ "$block" == *$'ports:\n'*'- "127.0.0.1:8480:80"'* ]]
+    [[ $(grep -cE '^      - "?[0-9.]*:?[0-9]+:[0-9]+' <<< "$block") -eq 1 ]]
+}
+
+@test "web-proxy starts after hook-manager" {
+    local block
+    block=$(service_block web-proxy docker-compose.yml.dist)
+
+    [[ "$block" == *'- hook-manager'* ]]
+}
+
+@test "the test override removes the hook-manager port" {
+    local block
+    block=$(service_block hook-manager docker-compose.test.yml)
+
+    [[ "$block" == *'ports: !reset []'* ]]
+}

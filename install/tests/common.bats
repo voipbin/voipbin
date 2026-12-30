@@ -1539,3 +1539,35 @@ run_db_wait() {
         grep -q 'wait_for_db "\?\(voipbin-db\|\$DB_CONTAINER\)' "$SCRIPTS_DIR/$f"
     done
 }
+
+@test "generate_caddy_config serves hook.<domain> only below /v1.0/conversation/" {
+    load_common
+    local config_dir="$TEST_TEMP_DIR/config/caddy"
+
+    generate_caddy_config "example.com" "$config_dir" "/certs"
+
+    local block
+    block=$(sed -n '/^hook.example.com {/,/^}/p' "$config_dir/Caddyfile")
+    [[ "$block" == *'tls /certs/api/cert.pem /certs/api/privkey.pem'* ]]
+    [[ "$block" == *'handle /v1.0/conversation/* {'* ]]
+    [[ "$block" == *'reverse_proxy https://hook-manager:443'* ]]
+    [[ "$block" == *'tls_server_name api.example.com'* ]]
+    [[ "$block" == *'tls_trust_pool file /certs/api/cert.pem'* ]]
+    [[ "$block" == *$'handle {\n\t\trespond 404'* ]]
+    # one proxy target only: nothing else of hook-manager is reachable
+    [[ $(grep -c 'reverse_proxy' <<< "$block") -eq 1 ]]
+    assert_file_not_contains "$config_dir/Caddyfile" 'tls_insecure_skip_verify'
+}
+
+@test "generate_caddy_config never requests certificates and keeps webhook secrets out of logs" {
+    load_common
+    local config_dir="$TEST_TEMP_DIR/config/caddy"
+
+    generate_caddy_config "example.com" "$config_dir" "/certs"
+
+    local global
+    global=$(sed -n '/^{/,/^}/p' "$config_dir/Caddyfile")
+    [[ "$global" == *'auto_https disable_certs'* ]]
+    [[ "$global" == *'log default {'* ]]
+    [[ "$global" == *'request>uri regexp "(?i)(/+v1\.0/+conversation/+).*" "${1}REDACTED"'* ]]
+}

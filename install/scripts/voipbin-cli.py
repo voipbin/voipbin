@@ -5475,6 +5475,7 @@ Type 'registrar <subcommand> help' for more details.
                 (f"admin.{d}", host_ip, "Admin Console, via Caddy reverse proxy (:443)"),
                 (f"meet.{d}", host_ip, "Meet, via Caddy reverse proxy (:443)"),
                 (f"talk.{d}", host_ip, "Talk, via Caddy reverse proxy (:443)"),
+                (f"hook.{d}", host_ip, "Message channel webhooks, via Caddy reverse proxy (:443)"),
             ]
         else:
             web_rows = [
@@ -5482,6 +5483,7 @@ Type 'registrar <subcommand> help' for more details.
                 (f"admin.{d}", host_ip, "Admin Console (:3003)"),
                 (f"meet.{d}", host_ip, "Meet (:3004)"),
                 (f"talk.{d}", host_ip, "Talk (:3005)"),
+                (f"hook.{d}", host_ip, "Message channel webhooks, via your own proxy (:443 to 127.0.0.1:8480)"),
             ]
         rows = [
             *web_rows,

@@ -228,6 +228,12 @@ check_ports() {
     local running_services=""
     [[ "$DOCTOR_DOCKER_OK" == "true" && "$DOCTOR_STAGE" == "running" ]] && running_services=$(cd "$PROJECT_DIR" && COMPOSE_PROFILES="$DOCTOR_PROFILES" docker compose ps --status running --format '{{.Service}}' 2>/dev/null)
     local conflicts=() seen=$'\n' addrport procfield addr port proc owner relevant wildcard key
+    # 127.0.0.1:8480 (hook-manager) is ours only once the compose file
+    # publishes it: an install whose live docker-compose.yml predates the line
+    # must not start failing over another process on that port.
+    local hook_port="false" compose_file="$PROJECT_DIR/docker-compose.yml"
+    [[ -f "$compose_file" ]] || compose_file="$PROJECT_DIR/docker-compose.yml.dist"
+    grep -Eq '^[[:space:]]*-[[:space:]]*"?127\.0\.0\.1:8480:80"?[[:space:]]*$' "$compose_file" 2>/dev/null && hook_port="true"
     while read -r addrport procfield; do
         [[ "$addrport" == *:* ]] || continue
         port="${addrport##*:}"
@@ -263,6 +269,9 @@ check_ports() {
                     relevant="true"; owner="web-proxy"
                 fi
                 ;;
+            8480)
+                if [[ "$hook_port" == "true" ]] && [[ "$wildcard" == "true" || "$addr" == "127.0.0.1" ]]; then relevant="true"; owner="hook-manager"; fi
+                ;;
             *) continue ;;
         esac
         [[ "$relevant" == "true" ]] || continue
@@ -275,6 +284,7 @@ check_ports() {
     done < <(ss -tulnp 2>/dev/null | awk 'NR>1 && $5 ~ /:/ {print $5, $7}')
     local checked_ports="53 5060 5061 8443 3003-3005"
     [[ "${DOCTOR_WEB_REVERSE_PROXY,,}" == "true" ]] && checked_ports+=" 80 443"
+    [[ "$hook_port" == "true" ]] && checked_ports+=" 8480"
     if [[ ${#conflicts[@]} -gt 0 ]]; then
         local first="${conflicts[0]}"
         first="${first%%(*}"; first="${first##*:}"
@@ -1012,6 +1022,31 @@ check_realm() {
 # check_database_initialized probe), NOT a data-row query: marker + zero
 # schema tables = the volume-wipe-with-stale-marker case. Marker + schema +
 # zero customer rows is explicitly out of scope.
+# Channel webhooks through web-proxy: hook-manager answers 500 to an allowed
+# path without an account id, which shows DNS, the certificate, the Caddy hook
+# site and Caddy -> hook-manager TLS (not that conversation-manager is up).
+# Only a warning: an install without hook DNS or certificate still works
+# except for receiving channel messages. A reachable address is not enough:
+# a conversation-manager without HOOK_PUBLIC_BASE_URL (a live compose file
+# that lacks the line) still registers the VoIPBin Cloud address at LINE.
+check_hook_webhook() {
+    if [[ "${DOCTOR_WEB_REVERSE_PROXY,,}" != "true" ]]; then doctor_result hook-webhook skip "WEB_REVERSE_PROXY is not enabled"; return; fi
+    runtime_gate hook-webhook || return
+    if ! command -v curl &> /dev/null; then doctor_result hook-webhook skip "curl not installed"; return; fi
+    local url="https://hook.$DOCTOR_BASE_DOMAIN/v1.0/conversation/" code env_list
+    env_list=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' voipbin-conversation-mgr 2>/dev/null)
+    if [[ -n "$env_list" ]] && ! grep -q '^HOOK_PUBLIC_BASE_URL=' <<< "$env_list"; then
+        doctor_warn hook-webhook "conversation-manager has no HOOK_PUBLIC_BASE_URL: LINE gets the VoIPBin Cloud address" "add the HOOK_PUBLIC_BASE_URL line of docker-compose.yml.dist to conversation-manager in docker-compose.yml, then run sudo ./voipbin start"
+        return
+    fi
+    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$url" 2>/dev/null)
+    if [[ "$code" == "500" ]]; then
+        doctor_result hook-webhook pass "$url reaches hook-manager"
+    else
+        doctor_warn hook-webhook "$url -> ${code:-no response}: channel messages cannot arrive yet" "after sudo ./voipbin update all has succeeded: add the hook DNS record and a certificate that covers hook.$DOCTOR_BASE_DOMAIN, then run sudo ./scripts/setup-host.sh and sudo ./voipbin restart web-proxy (README.md \"Receiving Messages From Channels\")"
+    fi
+}
+
 check_test_data() {
     runtime_gate test-data || return
     local marker="$PROJECT_DIR/.test_data_initialized" db_id tables seed
@@ -1089,6 +1124,7 @@ main() {
     check_proxy_netns
     check_database
     check_realm
+    check_hook_webhook
     check_test_data
 
     # Summary: counts + the collected prescriptions in check order, re-listed

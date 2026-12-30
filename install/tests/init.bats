@@ -932,7 +932,9 @@ teardown() {
     [[ "$status" -eq 0 ]]
     [[ "$output" == *'The database was NOT touched'* ]]
     [[ "$output" == *'setup_test_customer.sh'* ]]
-    [[ "$output" == *'registrar-manager api-manager hook-manager customer-manager square-admin square-meet square-talk'* ]]
+    local svcs='registrar-manager api-manager hook-manager customer-manager square-admin square-meet square-talk conversation-manager'
+    [[ "$output" == *"rm -fsv $svcs"* ]]
+    [[ "$output" == *"up -d $svcs"* ]]
 }
 
 # =============================================================================

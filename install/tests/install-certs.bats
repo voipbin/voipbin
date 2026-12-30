@@ -333,3 +333,38 @@ exit 1'
     cert_b64=$(base64 -w0 < "$CERT_FILE")
     assert_file_contains "$ENV_FILE" "API_SSL_CERT_BASE64=$cert_b64"
 }
+
+# =============================================================================
+# hook.<domain> (channel webhooks): warning only
+# =============================================================================
+
+@test "--web-reverse-proxy warns but accepts a cert without the hook name" {
+    make_cert nohook "DNS:api.example.com,DNS:admin.example.com,DNS:meet.example.com,DNS:talk.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:reg.example.com"
+
+    run bash "$SCRIPTS_DIR/install-certs.sh" --check-only --domain example.com --web-reverse-proxy \
+        "$FIXTURES/nohook.pem" "$FIXTURES/nohook.key"
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *'does not cover hook.example.com'* ]]
+    [[ "$output" == *'VOIPBIN_CERTS: status=ok'* ]]
+}
+
+@test "a cert that covers hook gets no hook warning" {
+    make_wildcard_cert
+
+    run bash "$SCRIPTS_DIR/install-certs.sh" --check-only --domain example.com --web-reverse-proxy \
+        "$FIXTURES/wildcard.pem" "$FIXTURES/wildcard.key"
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" != *'does not cover hook.example.com'* ]]
+}
+
+@test "without --web-reverse-proxy the hook name is not mentioned" {
+    make_cert six "DNS:api.example.com,DNS:sip.example.com,DNS:sip-service.example.com,DNS:conference.example.com,DNS:trunk.example.com,DNS:reg.example.com"
+
+    run bash "$SCRIPTS_DIR/install-certs.sh" --check-only --domain example.com \
+        "$FIXTURES/six.pem" "$FIXTURES/six.key"
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" != *'hook.example.com'* ]]
+}

@@ -627,3 +627,56 @@ exit 0'
     [[ "$last_line" =~ ^VOIPBIN_CHECK:\ status=fail\ passed=0\ failed=1\ mode=unknown ]]
     [[ "$last_line" == *'run ./scripts/init.sh first'* ]]
 }
+
+# =============================================================================
+# Channel webhooks
+# =============================================================================
+
+@test "hook-webhook skips when WEB_REVERSE_PROXY is not enabled" {
+    load_check_install_functions
+    create_env_file "DOMAIN_MODE=external" "BASE_DOMAIN=example.com"
+    load_check_env
+    mock_command_script "curl" 'echo "curl must not run" >&2; exit 99'
+
+    run check_hook_webhook
+
+    [[ "$output" == 'CHECK hook-webhook: skip WEB_REVERSE_PROXY is not enabled' ]]
+}
+
+@test "hook-webhook passes when hook-manager answers 500 to the path without an account" {
+    load_check_install_functions
+    create_env_file "DOMAIN_MODE=external" "BASE_DOMAIN=example.com" "WEB_REVERSE_PROXY=true"
+    load_check_env
+    mock_command_script "curl" '
+echo "CURL:$*" >> "'"$TEST_TEMP_DIR"'/curl.log"
+echo -n "500"'
+
+    run check_hook_webhook
+
+    [[ "$output" == *'CHECK hook-webhook: pass https://hook.example.com/v1.0/conversation/ reaches hook-manager'* ]]
+    local calls
+    calls=$(cat "$TEST_TEMP_DIR/curl.log")
+    [[ "$calls" == *'https://hook.example.com/v1.0/conversation/'* ]]
+    # the chain must validate for real
+    run grep -E -- '(CURL:| )-[a-zA-Z]*k|--insecure' "$TEST_TEMP_DIR/curl.log"
+    [[ "$status" -eq 1 ]]
+}
+
+@test "hook-webhook is a skip, never a failure, for every other answer" {
+    load_check_install_functions
+    create_env_file "DOMAIN_MODE=external" "BASE_DOMAIN=example.com" "WEB_REVERSE_PROXY=true"
+    load_check_env
+
+    local code
+    for code in 000 200 403 404 502; do
+        mock_command_script "curl" "echo -n $code; [[ $code == 000 ]] && exit 6; exit 0"
+        CHECKS_FAILED=0
+        run check_hook_webhook
+        [[ "$output" == "CHECK hook-webhook: skip https://hook.example.com/v1.0/conversation/ -> $code:"* ]]
+    done
+}
+
+@test "hook-webhook runs as part of the check" {
+    run grep -cx '    check_hook_webhook' "$SCRIPTS_DIR/check-install.sh"
+    [[ "$output" == "1" ]]
+}

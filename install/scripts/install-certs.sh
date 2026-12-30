@@ -103,9 +103,10 @@ Options:
   --check-only        Validate only; install nothing
   --domain <d>        Base domain to validate against (default: BASE_DOMAIN
                       from .env)
-  --web-reverse-proxy Also require SAN coverage for admin/meet/talk (VOIP-1325
-                      Caddy reverse proxy; default: only checked when
-                      WEB_REVERSE_PROXY=true is already in .env)
+  --web-reverse-proxy Also require SAN coverage for admin/meet/talk, and warn
+                      when hook is missing (VOIP-1325 Caddy reverse proxy;
+                      default: only checked when WEB_REVERSE_PROXY=true is
+                      already in .env)
   -h, --help          Show this help
 USAGE
 }
@@ -271,6 +272,10 @@ validate_cert() {
             die 1 "certificate does not cover required web-reverse-proxy names: ${proxy_missing[*]}"
         fi
         log_info "  SAN covers web-reverse-proxy names (admin/meet/talk.$d)"
+        # hook.<d> is only needed to receive channel webhooks: warn, never refuse.
+        if ! san_covers_name "hook.$d" "$sans"; then
+            log_warn "  Certificate SAN does not cover hook.$d: LINE, WhatsApp and KakaoTalk cannot deliver messages to this install until it does."
+        fi
     fi
 
     # Expiry: warn under 30 days (an already-expired cert also lands here)

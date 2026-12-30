@@ -280,6 +280,29 @@ check_web_proxy() {
     fi
 }
 
+# Channel webhooks: GET an allowed path without an account id. hook-manager
+# answers 500 ("no customer info"), which shows DNS, the certificate, the
+# Caddy hook site and Caddy -> hook-manager TLS. It does not show that
+# conversation-manager is up. Never a failure: an install that has no hook DNS
+# or certificate only cannot receive channel messages.
+check_hook_webhook() {
+    if [[ "${CHECK_WEB_REVERSE_PROXY,,}" != "true" ]]; then
+        check_result hook-webhook skip "WEB_REVERSE_PROXY is not enabled"
+        return
+    fi
+
+    local url="https://hook.$CHECK_BASE_DOMAIN/v1.0/conversation/"
+    local http_code
+    # No -k: LINE and the other providers require a certificate they trust.
+    http_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$url" 2>/dev/null)
+
+    if [[ "$http_code" == "500" ]]; then
+        check_result hook-webhook pass "$url reaches hook-manager"
+    else
+        check_result hook-webhook skip "$url -> ${http_code:-no response}: channel messages cannot arrive yet (README.md \"Receiving Messages From Channels\")"
+    fi
+}
+
 # Realm config sanity: the RUNNING registrar-manager's DOMAIN_NAME_EXTENSION
 # must equal the .env value — a stale container keeps minting extensions with
 # the old realm domain.
@@ -409,6 +432,7 @@ main() {
     check_tls
     check_api_ping
     check_web_proxy
+    check_hook_webhook
     check_realm
     check_scheduler
     check_resolv_conf

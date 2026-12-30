@@ -57,6 +57,7 @@ This file is the one detailed document for self-hosting VoIPBin. Read it in orde
   - [Migrating from voipbin/sandbox](#migrating-from-voipbinsandbox)
 - [Connecting Carriers and Providers](#connecting-carriers-and-providers)
   - [Connecting a PSTN Carrier](#connecting-a-pstn-carrier)
+  - [Receiving Messages From Channels](#receiving-messages-from-channels)
   - [Provider keys](#provider-keys)
   - [AI Voice Agents](#ai-voice-agents)
 - [Reference](#reference)
@@ -79,7 +80,7 @@ This file is the one detailed document for self-hosting VoIPBin. Read it in orde
 - **Disk space**: `doctor.sh` enforces a hard minimum of 3 GiB free and warns under 15 GiB (configurable with `DOCTOR_DISK_MIN_GB` and `DOCTOR_DISK_WARN_GB`). The check looks at the Docker root directory. Budget more over time for call recordings and database growth.
 - **Memory and CPU**: the guided install warns when the host has less than 4 GiB of memory. CPU is not checked. The stack is about 55 containers in the default internal mode (35 of VoIPBin's 36 backend Go services, the SIP and media stack with Kamailio, RTPEngine and three Asterisk instances plus their AMI/ARI proxy sidecars, MySQL, Redis, RabbitMQ, PostgreSQL, ClickHouse, CoreDNS, and the three web apps). `bin-sentinel-manager` is not part of this install. A multi-core machine with a few GB of free memory works for development; a single-vCPU, 1 GB VM will not keep up.
 - **Network access**: Docker Hub and GitHub must be reachable (the guided install warns when they are not).
-- **Free ports**: `doctor.sh` checks 53, 5060, 5061, 8443 and 3003 to 3005 and fails when something else holds them. It does not check the other ports the stack uses, for example 3306, 6379, 5672 and 15672 on `127.0.0.1`; they have to be free too (see [Network Exposure and Security](#network-exposure-and-security)).
+- **Free ports**: `doctor.sh` checks 53, 5060, 5061, 8443, 3003 to 3005 and `127.0.0.1:8480` and fails when something else holds them. It does not check the other ports the stack uses, for example 3306, 6379, 5672 and 15672 on `127.0.0.1`; they have to be free too (see [Network Exposure and Security](#network-exposure-and-security)).
 - **External mode only**: a directly routable host with separate IP addresses for the host, Kamailio and RTPEngine, a real domain and a certificate. See [External Mode (Real Domain)](#external-mode-real-domain).
 
 ### Prerequisites
@@ -292,6 +293,7 @@ domain, and the targets with your actual IPs):
 | `admin.example.com` | A | Host IP | Admin Console (:3003) |
 | `meet.example.com` | A | Host IP | Meet (:3004) |
 | `talk.example.com` | A | Host IP | Talk (:3005) |
+| `hook.example.com` | A | Host IP | Incoming channel messages ([Receiving Messages From Channels](#receiving-messages-from-channels)); only needed for LINE, WhatsApp and KakaoTalk |
 | `sip.example.com` | A | Kamailio external IP | SIP signaling / WSS (:5060/:5061/:443) |
 | `sip-service.example.com` | A | Kamailio external IP | SIP surface |
 | `conference.example.com` | A | Kamailio external IP | SIP surface |
@@ -405,7 +407,9 @@ above).
 `init.sh --web-reverse-proxy` runs a Caddy container in front of the
 stack, terminating TLS with the same BYO certificate and routing by Host
 header to the right internal service, so `https://admin.example.com`
-(no `:3003`) just works:
+(no `:3003`) just works. It also serves `hook.example.com` for incoming channel
+messages (only paths below `/v1.0/conversation/`, see
+[Receiving Messages From Channels](#receiving-messages-from-channels)):
 
 ```bash
 ./scripts/init.sh --mode external --domain example.com --tls byo \
@@ -425,8 +429,9 @@ Requirements and notes:
   Step 2 wildcard recipe already satisfies this (`*.example.com` covers
   every subdomain); a non-wildcard certificate needs those three names
   added explicitly, or `install-certs.sh` refuses it with the missing
-  names listed.
-- **DNS is unaffected.** `admin`/`meet`/`talk` still resolve to the host
+  names listed. `hook` is needed only to receive channel messages: a
+  certificate without it is accepted with a warning.
+- **DNS is unaffected.** `admin`/`meet`/`talk`/`hook` still resolve to the host
   IP exactly as in the table in Step 1, Caddy listens on the standard
   80/443 on that same host, it does not introduce a new address.
 - Enabled via `.env`'s `WEB_REVERSE_PROXY=true` and
@@ -437,7 +442,7 @@ Requirements and notes:
   `BASE_DOMAIN`, not on any IP, so it never needs an IP-change refresh the
   way the CoreDNS Corefile does).
 - `sip`/`pstn`/other SIP-surface domains are untouched, Caddy only ever
-  proxies the four web-facing names.
+  proxies these five web-facing names.
 - **`admin`/`meet`/`talk`'s published `:3003`/`:3004`/`:3005` become
   loopback-only** (`SQUARE_BIND_ADDR=127.0.0.1`, set by `init.sh`).
   Caddy's own `80`/`443` publish is the only externally-reachable path to
@@ -493,7 +498,8 @@ switch on an existing install. Two supported escape hatches:
    domain), and writes no Corefile. It then prints the exact follow-up needed for live state: delete
    and recreate extensions via the API (or `setup_test_customer.sh` for
    the test customer) and recreate the `registrar-manager`, `api-manager`,
-   `hook-manager`, `customer-manager` and `square-*` containers. With
+   `hook-manager`, `customer-manager`, `conversation-manager` and `square-*`
+   containers. Save LINE accounts again afterwards. With
    `WEB_REVERSE_PROXY=true` also run `sudo ./scripts/setup-host.sh` (it writes
    the new Caddyfile) and restart `web-proxy`. Without
    an explicit `--mode`, `--force-reinit` is refused when it would silently
@@ -794,6 +800,7 @@ What listens where in a default install (`docker-compose.yml.dist`):
 | 15672 | RabbitMQ management UI | `127.0.0.1` | always loopback only |
 | 22222/udp, 9101 | RTPEngine control (ng protocol, HTTP) | `127.0.0.1` | only Kamailio and the healthcheck on this host use them |
 | 8443 | REST API (`api-manager`) | all interfaces | HTTPS, this is the public API endpoint |
+| 8480 | Webhook receiver (`hook-manager`) | `127.0.0.1` | only for your own reverse proxy, see [Receiving Messages From Channels](#receiving-messages-from-channels) |
 | 3003, 3004, 3005 | Admin, Meet and Talk web apps | all interfaces | plain HTTP, see below |
 | 5060, 5061, 443 and the RTP range | Kamailio and RTPEngine media | their own IPs | the SIP and media surface |
 | 10000-10050, 10100-10150, 10200-10250 (udp) | Asterisk media | all interfaces | RTP of the three Asterisk instances |
@@ -1484,6 +1491,9 @@ Easy to miss (this is not the whole difference):
   `PROVIDER_PROBE_TOKEN` of `kamailio`, `KAMAILIO_INTERNAL_ADDR` of
   `asterisk-call`, and the `ulimits` blocks of `asterisk-call` and
   `asterisk-conference`.
+- `HOOK_PUBLIC_BASE_URL` of `conversation-manager` and the `ports` entry of
+  `hook-manager`, needed to
+  [receive messages from channels](#receiving-messages-from-channels).
 
 If you need a `rag-manager` embedding location
 ([rag-manager embedding model](#rag-manager-embedding-model-existing-installs)),
@@ -2095,6 +2105,90 @@ Questions: support@voipbin.net
 
 ---
 
+### Receiving Messages From Channels
+
+LINE, WhatsApp and KakaoTalk deliver incoming messages by calling your install at
+`https://hook.<BASE_DOMAIN>`. That needs all of the following:
+
+- [External mode](#external-mode-real-domain), with an A record `hook.<BASE_DOMAIN>`
+  that points to the host address (`HOST_EXTERNAL_IP`).
+- A certificate from a public certificate authority that covers
+  `hook.<BASE_DOMAIN>` (a wildcard does). These providers do not accept
+  self-signed certificates.
+- Port 443 of that address reachable from the internet.
+
+In internal mode and with a self-signed certificate these channels cannot
+receive messages.
+
+#### With the built-in web reverse proxy
+
+[`--web-reverse-proxy`](#web-reverse-proxy-port-less-urls) serves
+`hook.<BASE_DOMAIN>` for you. It forwards only paths below `/v1.0/conversation/`
+and answers `404` to everything else. A new install needs only the DNS record
+and the certificate. An existing install first needs the steps in the
+[release notes](CHANGELOG.md), in that order.
+
+#### With your own reverse proxy
+
+On an existing install, first follow the steps in the
+[release notes](CHANGELOG.md): the port and the webhook address come with the
+lines that you add to your `docker-compose.yml`.
+
+`hook-manager` listens on `127.0.0.1:8480`, so only a reverse proxy that runs
+directly on this host can use it (not one on another machine, and not one in a
+container with its own network). The port serves every path of `hook-manager`,
+so forward only `/v1.0/conversation/`.
+
+Kamailio uses ports 80 and 443 of its own address (`KAMAILIO_EXTERNAL_IP`), so
+your proxy must listen on the host address only, never on all addresses. For
+nginx, remove the default site of your distribution and use for example, in
+`/etc/nginx/conf.d/voipbin-hook.conf`:
+
+```nginx
+server {
+    listen <HOST_EXTERNAL_IP>:443 ssl;
+    server_name hook.example.com;
+
+    ssl_certificate     /path/to/fullchain.pem;
+    ssl_certificate_key /path/to/privkey.pem;
+
+    # A KakaoTalk webhook URL contains a secret: keep request URLs out of the logs.
+    access_log off;
+    error_log /dev/null crit;
+
+    location /v1.0/conversation/ {
+        proxy_pass http://127.0.0.1:8480;
+    }
+
+    location / {
+        return 404;
+    }
+}
+```
+
+With any other proxy, follow the same rules: listen on the host address only,
+forward only `/v1.0/conversation/`, and do not log request URLs for this name.
+
+#### Connecting an account
+
+Add the account in the Admin console and give the provider the webhook URL the
+console shows. For LINE the install also registers
+`https://hook.<BASE_DOMAIN>/v1.0/conversation/accounts/<account id>` at LINE
+itself when you create or save the account. A LINE account that you connected
+with an earlier release was registered with the VoIPBin Cloud address: after
+updating, save its channel secret or token again.
+
+To check that messages arrive, send a real message to the channel and look for it
+in Conversations. The "Verify" button of the LINE console answers success also
+for a wrong signature or an unknown account, so it only proves that the address
+is reachable. If a LINE message does not show up, look for
+`Rejected the LINE webhook` in `docker compose logs conversation-manager` (on a
+Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` first). In internal
+mode LINE may refuse the address: creating the account then fails, and a change
+to it is saved but answered with an error.
+
+---
+
 ### Provider keys
 
 This is the one place that lists every provider variable: AI (LLM, speech-to-text, text-to-speech), carriers, messaging and email. All providers are optional for the install. The `tts-manager` and `transcribe-manager` services do need a Google key file, described below the table. For the other providers, until a key is set, the flow actions and features that need it return a "provider not configured" error; the rest of the platform stays healthy.
@@ -2116,7 +2210,7 @@ The services read their provider keys from their container environment. You ente
 | `MESSAGEBIRD_API_KEY` | message-manager | MessageBird |
 | `TELNYX_API_KEY` | message-manager, number-manager | Telnyx (SMS and phone numbers) |
 | `TELNYX_CONNECTION_ID`, `TELNYX_PROFILE_ID` | number-manager | Telnyx phone numbers (the connection id is needed to search, release and update numbers; the profile id is optional) |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_STATUS_CALLBACK_URL` | message-manager (all three), number-manager (the first two) | Twilio. `TWILIO_STATUS_CALLBACK_URL` is the public URL Twilio posts message delivery reports to, for example `https://<hook-host>/v1.0/messages/twilio` |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_STATUS_CALLBACK_URL` | message-manager (all three), number-manager (the first two) | Twilio. `TWILIO_STATUS_CALLBACK_URL` is the public URL Twilio posts message delivery reports to, for example `https://<hook-host>/v1.0/messages/twilio`. The `hook.<BASE_DOMAIN>` name of the built-in web reverse proxy does not forward this path |
 | `FCM_SERVICE_ACCOUNT_FILE` | push-manager | Host path of a Firebase service account JSON file, for push notifications. The published VoIPBin Talk APK cannot receive them, because it is built for another Firebase project. Answering a call from a push notification is not supported on a self-hosted server. If the variable is empty, push-manager runs and reports push as not configured. The file must exist: a path that does not exist makes Docker create a directory there |
 
 **Text-to-speech and transcription need a Google key file.** Set `GOOGLE_APPLICATION_CREDENTIALS` to the absolute path of a service-account key file from your Google Cloud project, even if another provider does the speech work, then run `sudo ./voipbin start`. Where you set it depends on the install. On a Komodo install (what `sudo ./voipbin install` makes), edit the Variable `VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS` in the Komodo UI (see [Komodo](#komodo-deployment-control-plane)); a value in `.env` has no effect there. On an install made with the scripts, set it in `.env`. Without the key file:
@@ -2351,7 +2445,7 @@ All managers connect to RabbitMQ, and all but `rag-manager` to MySQL. All but `h
 | `direct-manager` | voipbin-direct-mgr | Direct (per-entity addressable endpoint) records; agent-manager depends on it during agent creation |
 | `email-manager` | (none) | Email sending and provider webhooks |
 | `flow-manager` | voipbin-flow-mgr | Workflow execution engine |
-| `hook-manager` | voipbin-hook-mgr | Inbound webhooks |
+| `hook-manager` | voipbin-hook-mgr | Inbound webhooks (`127.0.0.1:8480`, see [Receiving Messages From Channels](#receiving-messages-from-channels)) |
 | `interpret-manager` | (none) | Real-time call interpretation |
 | `message-manager` | (none) | SMS and MMS |
 | `number-manager` | voipbin-number-mgr | Phone numbers |
@@ -2403,7 +2497,7 @@ All managers connect to RabbitMQ, and all but `rag-manager` to MySQL. All but `h
 | `RTPENGINE_PORT_MIN`, `RTPENGINE_PORT_MAX` | `20000`, `30000` | RTP port range |
 | `API_PUBLIC_BASE_URL` | derived from `BASE_DOMAIN` | Public base URL of the API: api-manager builds absolute URLs for external clients with it and poppy-manager puts the [Poppy](#poppy-personal-agent-sign-in) issuers below it |
 | `EMAIL_VERIFY_BASE_URL` | derived from `BASE_DOMAIN` | Base URL in the verification email links |
-| `WEB_REVERSE_PROXY` | `false` | Caddy reverse proxy for api, admin, meet and talk |
+| `WEB_REVERSE_PROXY` | `false` | Caddy reverse proxy for api, admin, meet, talk and hook |
 | `SQUARE_BIND_ADDR` | `0.0.0.0` | Bind address of ports 3003 to 3005 (`127.0.0.1` with the reverse proxy) |
 | `DATA_BIND_ADDRESS` | `127.0.0.1` | Address on which MySQL, Redis and RabbitMQ are published |
 | `PSTN_WHITELIST_IPS` | the host's address | Comma-separated source addresses Kamailio accepts PSTN calls from |

@@ -130,9 +130,21 @@ def test_dns_external_gate(cli_module, tmp_dir, log_path):
         assert "*.reg.example.com" in out, out
         # Apex registrar row exists independently of the wildcard row
         assert "not covered by the wildcard" in out, out
+        # Channel webhooks: without the built-in proxy, the operator's own
+        hook_row = [l for l in out.splitlines() if "hook.example.com" in l]
+        assert len(hook_row) == 1 and "127.0.0.1:8480" in hook_row[0], out
         # No probe or mutation ran: docker/dig/setup scripts never invoked
         assert stub_log(log_path) == "", (subcmd, stub_log(log_path))
     print("ok test_dns_external_gate")
+
+
+def test_dns_external_hook_row_web_proxy(cli_module, tmp_dir, log_path):
+    cli, _ = make_cli(tmp_dir, EXTERNAL_ENV + ["WEB_REVERSE_PROXY=true"], cli_module)
+    out = capture(cli.cmd_dns, ["list"])
+    hook_row = [l for l in out.splitlines() if "hook.example.com" in l]
+    assert len(hook_row) == 1, out
+    assert "203.0.113.10" in hook_row[0] and "Caddy reverse proxy (:443)" in hook_row[0], out
+    print("ok test_dns_external_hook_row_web_proxy")
 
 
 def test_dns_internal_not_gated(cli_module, tmp_dir, log_path):
@@ -2586,6 +2598,7 @@ def main():
         # never depend on this host's VoIP interfaces; tests that need one set ("lo",)
         cli_module.INSTALL_VOIP_INTERFACES = ("voipbin-test-none",)
         test_dns_external_gate(cli_module, tmp_dir, log_path)
+        test_dns_external_hook_row_web_proxy(cli_module, tmp_dir, log_path)
         test_dns_internal_not_gated(cli_module, tmp_dir, log_path)
         test_certs_external_report(cli_module, tmp_dir, log_path)
         test_certs_external_with_cert_reports_expiry_and_sans(cli_module, tmp_dir, log_path)
