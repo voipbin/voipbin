@@ -57,6 +57,7 @@ records where this directory came from.)
 
 - `sudo ./voipbin update keys` and the step that copied provider keys from `.env` into the services' stored configs and into number-manager. The services read the keys from their environment, so `.env` is the only place a key is entered. The encryption keys that protected the stored copies (`AI_`, `EMAIL_`, `TTS_`, `TRANSCRIBE_`, `MESSAGE_` and `PIPECAT_CONFIG_ENCRYPTION_KEYS`, `NUMBER_SECRET_ENCRYPTION_KEYS`) are no longer generated or passed; the keys that protect stored secrets are now the two of ai-manager and the Poppy key of poppy-manager. Exit code 20 of `update all` is gone.
 - Removed the unused legacy host-alembic helpers (`configure_alembic`, `run_migrations`) from `init_database.sh`. The installer already ran only the asterisk migration stream through `scripts/migrate.sh`; the services create the `bin_manager` schema themselves.
+- `scripts/init_local.sh`, an old bootstrap script that no command, script or document used.
 
 ### Fixed
 
