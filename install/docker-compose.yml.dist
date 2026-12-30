@@ -313,7 +313,7 @@ services:
   # Kamailio SIP proxy - uses host network for SIP/RTP
   # Config is generated at startup via environment variables
   kamailio:
-    image: voipbin/voip-kamailio@sha256:0a4739d9e1f6e95e53c314d29eacb1d70b59e258bc49d18bb40001096bce1179
+    image: voipbin/voip-kamailio@sha256:39215dc8de1a012a618ecf427fb905b6a55d6484bb256d5d34a5fb4dcc9214d4
     container_name: voipbin-kamailio
     restart: unless-stopped
     network_mode: host
