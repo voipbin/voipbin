@@ -1989,7 +1989,7 @@ services:
       - REACT_APP_CONFERENCE_DOMAIN=${CONFERENCE_DOMAIN:-conference.voipbin.test}
 
   square-talk:
-    image: voipbin/square-talk@sha256:3bb0cf67a742b12cac239137c23ddfbd2947a33ed7859445ab88274298adb32b
+    image: voipbin/square-talk@sha256:ef45a305e21961e06806867100591a2062f1f6251eea7b25bbc09c5a30575de9
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
