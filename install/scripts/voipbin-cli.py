@@ -10,6 +10,7 @@ This CLI requires sudo for full functionality (network setup, DNS config, etc.)
 
 import atexit
 import errno
+import fcntl
 import getpass
 import hashlib
 import json
@@ -100,7 +101,9 @@ POPPY_SPLIT_HINT = ("Before restoring or going back past poppy-manager, read REA
                     "'Poppy manager (existing installs)' (going back means removing that "
                     "service from docker-compose.yml first). When going back to any release "
                     "before the gemini-embedding-001 rag-manager, keep rag-manager on its new "
-                    "image: README.md, 'rag-manager embedding model (existing installs)'.")
+                    "image: README.md, 'rag-manager embedding model (existing installs)'. Run "
+                    "'restore' before you check out older scripts: they do not restore knowledge "
+                    "bases.")
 
 # Exit codes of `update` (non-interactive). 0 = success (including --check).
 RC_UNEXPECTED = 1
@@ -1957,6 +1960,15 @@ KOMODO_RESTORE_TMP = "/tmp/komodo-restore.archive.gz"
 KOMODO_DOCKER_TIMEOUT = 600
 KOMODO_CORE_WAIT = 60  # seconds to wait for core after a restore
 
+# PostgreSQL (rag-manager's knowledge bases) in backup and restore. The dump is restored
+# into PG_TMP_DB first and then renamed over the live database. The database and user
+# names are the container's own, with the defaults of the official image.
+POSTGRES_CONTAINER = "voipbin-postgres"
+POSTGRES_DUMP = "postgres.dump"
+PG_TMP_DB = "voipbin_restore"
+PG_OLD_DB = "voipbin_restore_old"
+PG_IDENTITY = 'u="${POSTGRES_USER:-postgres}"; d="${POSTGRES_DB:-$u}"; '
+
 # `voipbin env check`: names only, never values.
 # Keys the template documents that a fresh install legitimately lacks
 # (compose supplies a default, the key is dead, or the feature is optional).
@@ -3124,8 +3136,8 @@ class VoIPBinCLI:
             "init": ("Generate configuration only (.env, certificates)", "init [init.sh options]\n  Runs scripts/init.sh with the given options (for example --yes, --mode external ...)\n  'install' runs this for you."),
             "clean": ("Remove containers, data or generated files", "clean [options] [--force]\n  clean --containers  Remove app containers (keeps db/redis/mq/dns)\n  clean --volumes     Remove docker volumes: MySQL, PostgreSQL and ClickHouse databases,\n                      call recordings, Redis and RabbitMQ data\n  clean --images      Remove docker images\n  clean --network     Teardown VoIP network interfaces\n  clean --dns         Remove DNS configuration\n  clean --purge       Remove generated files (.env, certs, configs, docker-compose.yml, versions.lock)\n  clean --all         All of the above (full reset)\n  --volumes/--images/--purge/--all list what will be removed and ask for 'yes';\n  --force skips the question (required when not run from a terminal)"),
             "update": ("Update the install", "update [subcommand] [--check] [--skip-backup]\n  update               Pull latest Docker images + restart services\n                       (pinned repo: pulls pinned digests only; real upgrades = 'update all')\n  update --check       Dry-run: show available image updates\n  update scripts       Update scripts/configs from GitHub (with backup)\n  update scripts --check  Dry-run: show what would change\n  update all           Full upgrade. Pinned repo: backup -> git pull -> compose pull\n                       -> migrate -> up -d -> verify (safe-ordered)\n  update all --skip-backup  Skip the automatic pre-upgrade backup (pinned repo)\n  update all --check   Dry-run: describe the upgrade plan, change nothing"),
-            "backup": ("Create a full data backup", "backup\n  Dumps MySQL (all databases), archives recording volumes, and copies\n  .env/certs/versions.lock into backups/<timestamp>/config/ (chmod 700/600).\n  Runs while services are up (mysqldump --single-transaction).\n  Retention: last 7 backups are kept.\n  NOTE: backups contain your full .env secrets in plaintext - copy them\n  off-host (rsync/rclone) for real disaster recovery."),
-            "restore": ("Restore data from a backup (DESTRUCTIVE)", "restore <timestamp> --force\n  restore              List available backups\n  restore <ts> --force Restore MySQL dump + recordings + config from backups/<ts>/\n  DESTRUCTIVE: overwrites current DATA. Requires --force AND all services\n  stopped except db and redis. Flushes Redis after import.\n  (restore = DATA from backups/. rollback = image override history, unpinned repos only.)"),
+            "backup": ("Create a full data backup", "backup\n  Dumps MySQL (all databases) and PostgreSQL (knowledge bases; the postgres\n  service has to be running), archives recording volumes, and copies\n  .env/certs/versions.lock into backups/<timestamp>/config/ (chmod 700/600).\n  Runs while services are up (mysqldump --single-transaction).\n  Retention: last 7 backups are kept.\n  NOTE: backups contain your full .env secrets and knowledge base text in plaintext - copy them\n  off-host (rsync/rclone) for real disaster recovery."),
+            "restore": ("Restore data from a backup (DESTRUCTIVE)", "restore <timestamp> --force\n  restore              List available backups\n  restore <ts> --force Restore MySQL + PostgreSQL dumps + recordings + config from backups/<ts>/\n  DESTRUCTIVE: overwrites current DATA. Requires --force AND all services\n  stopped except db, redis and postgres (postgres must be running when the backup\n  holds a PostgreSQL dump). Flushes Redis after import.\n  (restore = DATA from backups/. rollback = image override history, unpinned repos only.)"),
             "rollback": ("Rollback to previous version", "rollback [N]\n  rollback             Interactive version selection\n  rollback N           Restore version by number (e.g., rollback 2)\n  rollback --list      Show available versions\n  NOTE: rollback replays docker-compose.override.yml IMAGE snapshots and only\n  applies to UNPINNED repos (refused when versions.lock exists).\n  For DATA restore use 'restore <ts>' instead."),
             "version": ("Show pinned image versions", "version [--json]\n  version              Show version table\n  version --json       Output as JSON for scripting"),
             "exit": ("Exit CLI", "exit"),
@@ -7960,8 +7972,11 @@ Type 'registrar <subcommand> help' for more details.
             except Exception:
                 holder = "unknown"
             print(f"\n{red('Another voipbin operation is in progress:')} {holder or 'unknown (lock just created?)'}")
-            print(f"  Refusing to run '{op}' concurrently (backup during a migration")
-            print("  would capture a half-migrated schema).")
+            if op == "restore":
+                print("  Refusing to restore while it runs. Nothing was changed.")
+            else:
+                print(f"  Refusing to run '{op}' concurrently (backup during a migration")
+                print("  would capture a half-migrated schema).")
             # Liveness hint: if the recorded pid is dead, the lock is stale.
             stale_hint = ""
             pid_m = re.search(r"pid=(\d+)", holder or "")
@@ -7982,8 +7997,167 @@ Type 'registrar <subcommand> help' for more details.
         except Exception:
             pass
 
+    # ---- PostgreSQL helpers (backup / restore) ----
+
+    def _compose_query(self, project_dir, argv):
+        """Run a read-only compose query in the install directory. stdout, or None
+        when it failed. The output of `config` holds every secret: never print it."""
+        compose_env_apply(project_dir)
+        try:
+            r = subprocess.run(argv, cwd=project_dir, capture_output=True, text=True,
+                               errors="replace", timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return r.stdout if r.returncode == 0 else None
+
+    def _postgres_service(self, project_dir):
+        """True/False: the compose file has a postgres service; None: cannot tell."""
+        out = self._compose_query(project_dir, ["docker", "compose", "config", "--services"])
+        if out is None:
+            return None
+        return "postgres" in (line.strip() for line in out.splitlines())
+
+    def _postgres_password(self, project_dir):
+        """POSTGRES_PASSWORD as compose hands it to the postgres service, or None."""
+        out = self._compose_query(project_dir, ["docker", "compose", "config", "--format", "json"])
+        try:
+            value = json.loads(out)["services"]["postgres"]["environment"]["POSTGRES_PASSWORD"]
+            value = value.replace("$$", "$")  # `config` escapes a literal $
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return None
+        if not value or "\n" in value or "\r" in value:
+            return None
+        return value
+
+    def _pg_container(self):
+        return self.config.get("postgres_container", POSTGRES_CONTAINER)
+
+    def _pg_sh(self, script, stdin=None, stdin_file=None):
+        """`docker exec -i <postgres> sh -c ...`. Output is captured."""
+        argv = ["docker", "exec", "-i", self._pg_container(), "sh", "-c", PG_IDENTITY + script]
+        kwargs = {"stdin": stdin_file} if stdin_file else {"input": stdin or ""}
+        try:
+            return subprocess.run(argv, capture_output=True, text=True, errors="replace", **kwargs)
+        except OSError as e:
+            return subprocess.CompletedProcess(argv, 127, "", type(e).__name__)
+
+    def _pg_psql(self, sql):
+        """Run SQL from stdin on template1 (never on the database that is replaced)."""
+        return self._pg_sh('export VB_DB="$d"; exec psql -X -q -At -U "$u" -d template1 -v ON_ERROR_STOP=1',
+                           stdin=sql)
+
+    def _pg_drop_tmp(self):
+        self._pg_psql(f"DROP DATABASE IF EXISTS {PG_TMP_DB} WITH (FORCE);\n")
+
+    def _pg_load(self, dump_path):
+        """Restore the dump into PG_TMP_DB. Returns (ok, last error lines). Reading the
+        whole dump is also what tells a truncated or damaged file apart."""
+        r = self._pg_psql(f"DROP DATABASE IF EXISTS {PG_TMP_DB} WITH (FORCE);\n"
+                          f"CREATE DATABASE {PG_TMP_DB} TEMPLATE template0;\n")
+        if r.returncode == 0:
+            try:
+                with open(dump_path, "rb") as f:
+                    r = self._pg_sh(f'exec pg_restore -U "$u" -d {PG_TMP_DB} --exit-on-error --no-owner --no-acl',
+                                    stdin_file=f)
+            except OSError as e:
+                r = subprocess.CompletedProcess([], 1, "", str(e))
+        lines = [line[:200] for line in (r.stderr or "").strip().splitlines()[-3:]]
+        return r.returncode == 0, lines
+
+    def _pg_swap(self):
+        """Put PG_TMP_DB in place of the live database. The two renames are one
+        transaction: the live database is either the old one or the restored one."""
+        script = (
+            "\\getenv db VB_DB\n"
+            "SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity "
+            f"WHERE datname IN (:'db', '{PG_TMP_DB}') AND pid <> pg_backend_pid() \\g /dev/null\n"
+            "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') AS has_db \\gset\n"
+            "\\if :has_db\n"
+            f"DROP DATABASE IF EXISTS {PG_OLD_DB} WITH (FORCE);\n"
+            "BEGIN;\n"
+            f"ALTER DATABASE :\"db\" RENAME TO {PG_OLD_DB};\n"
+            f"ALTER DATABASE {PG_TMP_DB} RENAME TO :\"db\";\n"
+            "COMMIT;\n"
+            "\\echo swapped-old\n"
+            "\\else\n"
+            f"ALTER DATABASE {PG_TMP_DB} RENAME TO :\"db\";\n"
+            "\\endif\n"
+        )
+        r = self._pg_psql(script)
+        if r.returncode != 0:
+            for line in (r.stderr or "").strip().splitlines()[-3:]:
+                print(f"    {line[:200]}")
+            return False
+        if "swapped-old" in r.stdout and self._pg_psql(
+                f"DROP DATABASE IF EXISTS {PG_OLD_DB} WITH (FORCE);\n").returncode != 0:
+            print(f"  {yellow('!')} the previous database is still there as {PG_OLD_DB}; the next restore removes it")
+        return True
+
+    def _pg_set_password(self, password):
+        """ALTER the database role's password. The value goes in on stdin (never in a
+        host process argument) and statement logging is off for the session, so it does
+        not reach the server log, not even when the statement fails."""
+        sql = (
+            "\\getenv pw VB_PW\n"
+            "\\getenv u VB_USER\n"
+            "SET log_statement = 'none';\n"
+            "SET log_min_error_statement = 'panic';\n"
+            "SET log_min_duration_statement = -1;\n"
+            "ALTER ROLE :\"u\" PASSWORD :'pw';\n"
+        )
+        r = self._pg_sh('IFS= read -r VB_PW; export VB_PW VB_USER="$u"; '
+                        'exec psql -X -q -U "$u" -d template1 -v ON_ERROR_STOP=1',
+                        stdin=f"{password}\n{sql}")
+        return r.returncode == 0
+
+    def _restore_pg_password(self, project_dir, service, running):
+        """Set the database password to the one in the restored configuration.
+        True: set, False: setting it failed, None: not attempted."""
+        if service is False:
+            return None
+        if service is None:
+            print(f"  {yellow('!')} Could not read the service list, so the PostgreSQL password was not checked.")
+            return None
+        if not running:
+            print(f"  {yellow('!')} PostgreSQL is not running, so its password was not set from the restored")
+            print("    configuration. If this backup is from another install, rag-manager may not be able to")
+            print("    log in: start postgres and run the same restore again.")
+            return None
+        password = self._postgres_password(project_dir)
+        if password is None:
+            print(f"  {yellow('!')} POSTGRES_PASSWORD is empty or cannot be read from the restored configuration;")
+            print("    the PostgreSQL password was not changed.")
+            return None
+        if not self._pg_set_password(password):
+            print(f"  {red('✗')} Setting the PostgreSQL password from the restored configuration failed.")
+            return False
+        print(f"  {green('✓')} PostgreSQL password matches the restored configuration")
+        return True
+
+    def _restore_guard(self, project_dir):
+        """One restore at a time. The lock is on the install directory and the kernel
+        drops it with the process, so it also tells whether a `restore` op lock was
+        left behind by an interrupted one. Returns the descriptor, or None."""
+        fd = os.open(project_dir, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            print(f"\n{red('Another restore is running')} in this install. Nothing was changed.")
+            return None
+        lock_path = os.path.join(project_dir, ".voipbin-op.lock")
+        try:
+            with open(lock_path) as f:
+                left = f.read().startswith("restore ")
+            if left:
+                os.remove(lock_path)
+                print(f"{yellow('!')} Removed the lock left by an interrupted restore.")
+        except OSError:
+            pass
+        return fd
+
     def cmd_backup(self, args):
-        """Create a full data backup (MySQL + recordings + config)"""
+        """Create a full data backup (MySQL + PostgreSQL + recordings + config)"""
         project_dir = self.config.get("project_dir", ".")
         self._compose_env()
         lock = self._acquire_op_lock(project_dir, "backup")
@@ -7995,14 +8169,14 @@ Type 'registrar <subcommand> help' for more details.
             self._release_op_lock(lock)
         if ts:
             print(f"\n{bold(green('Backup complete:'))} backups/{ts}/")
-            print(f"  {yellow('Reminder:')} this backup contains your full .env secrets in plaintext,")
-            print("  and a backup on the same disk dies with the disk. Copy it off-host, e.g.:")
+            print(f"  {yellow('Reminder:')} this backup contains your full .env secrets and the knowledge base text")
+            print("  in plaintext, and a backup on the same disk dies with the disk. Copy it off-host, e.g.:")
             print(f"    rsync -a {os.path.join(project_dir, self.DATA_BACKUP_DIR, ts)} user@other-host:/backups/voipbin/")
         else:
             print(f"\n{red('Backup FAILED.')}")
 
     def _do_backup(self, project_dir):
-        """Create backups/<ts>/ with mysql dump, recordings tars, config copies
+        """Create backups/<ts>/ with mysql and postgres dumps, recordings tars, config copies
         and a manifest. Returns the timestamp string on success, None on failure
         (callers MUST abort on None)."""
         if self._komodo_mode(project_dir) == "broken":
@@ -8058,6 +8232,27 @@ Type 'registrar <subcommand> help' for more details.
         if rc != 0 or not os.path.exists(dump_path) or os.path.getsize(dump_path) == 0:
             return fail(f"mysqldump failed (exit {rc}). Is voipbin-db running?")
         print(f"  {green('✓')} mysql.sql.gz ({os.path.getsize(dump_path)} bytes)")
+
+        # 1a. PostgreSQL (rag-manager's knowledge bases)
+        service = self._postgres_service(project_dir)
+        if service is None:
+            return fail("Could not read the service list (docker compose config --services), "
+                        "so it is unknown whether PostgreSQL has to be backed up.")
+        if not service:
+            print(f"  {yellow('!')} docker-compose.yml has no postgres service - skipping "
+                  "(no knowledge bases in this backup)")
+        else:
+            print(f"\n{blue('==>')} Dumping PostgreSQL (knowledge bases)...")
+            pg = self._pg_container()
+            pg_path = os.path.join(backup_dir, POSTGRES_DUMP)
+            inner = PG_IDENTITY + 'exec pg_dump -U "$u" -d "$d" -Fc'
+            rc = subprocess.call(["bash", "-c", "set -o pipefail; "
+                                  f"docker exec {shlex.quote(pg)} sh -c {shlex.quote(inner)} "
+                                  f"> {shlex.quote(pg_path)}"])
+            if rc != 0 or not os.path.exists(pg_path) or os.path.getsize(pg_path) == 0:
+                return fail(f"pg_dump failed (exit {rc}). Is {pg} running? "
+                            "Start it with: voipbin start postgres, then retry the backup.")
+            print(f"  {green('✓')} {POSTGRES_DUMP} ({os.path.getsize(pg_path)} bytes)")
 
         # 1b. Komodo database (adopted installs only): the Variables behind the
         # container settings and the deploy history live there.
@@ -8214,7 +8409,8 @@ Type 'registrar <subcommand> help' for more details.
             for b in available:
                 print(f"  {b}")
             print(f"\nUsage: restore <timestamp> --force")
-            print(f"{yellow('DESTRUCTIVE:')} overwrites current MySQL data and recordings.")
+            print(f"{yellow('DESTRUCTIVE:')} overwrites current MySQL data and recordings, and the knowledge bases")
+            print("  when the backup holds them.")
             return
 
         ts = positional[0]
@@ -8233,11 +8429,35 @@ Type 'registrar <subcommand> help' for more details.
 
         if not force:
             print(f"\n{red('Refusing to restore without --force.')}")
-            print(f"  'restore {ts}' will OVERWRITE the current MySQL data, recordings and .env")
-            print(f"  with the contents of backups/{ts}/. This cannot be undone.")
+            print(f"  'restore {ts}' will OVERWRITE the current MySQL data, recordings, .env and, when")
+            print(f"  the backup holds them, knowledge bases with the contents of backups/{ts}/. This cannot be undone.")
             print(f"  If you are sure: restore {ts} --force")
             return
 
+        km = self._komodo_mode(project_dir)
+        guard = self._restore_guard(project_dir)
+        if guard is None:
+            if km != "none":
+                self.last_rc = 1
+            return
+        self._pg_tmp = False  # True while the temporary database may exist
+        lock = None
+        try:
+            lock = self._acquire_op_lock(project_dir, "restore")
+            if not lock:
+                if km != "none":
+                    self.last_rc = 1
+                return
+            self._restore_run(project_dir, ts, backup_dir)
+        finally:
+            if self._pg_tmp:
+                self._pg_drop_tmp()
+            if lock:
+                self._release_op_lock(lock)
+            os.close(guard)
+
+    def _restore_run(self, project_dir, ts, backup_dir):
+        """The restore itself; cmd_restore holds the locks."""
         # Komodo state must match: a backup carries it exactly when the install
         # runs under Komodo. Nothing is changed when they differ.
         km = self._komodo_mode(project_dir)
@@ -8264,9 +8484,13 @@ Type 'registrar <subcommand> help' for more details.
                 print("  Nothing was changed.")
                 self.last_rc = 1
                 return
+        has_pg = os.path.isfile(os.path.join(backup_dir, POSTGRES_DUMP))
+        service = self._postgres_service(project_dir)
         up_db = "docker compose up -d db redis" if km == "none" else "voipbin start db && voipbin start redis"
+        if has_pg or service:
+            up_db += " postgres" if km == "none" else " && voipbin start postgres"
 
-        # Guard: all services must be stopped except db and redis.
+        # Guard: all services must be stopped except db, redis and postgres.
         # Scope: the compose PROJECT the target db container belongs to
         # (via the com.docker.compose.project label). This is checked against
         # ACTUAL RUNNING CONTAINERS, so a COMPOSE_PROJECT_NAME mismatch cannot
@@ -8277,7 +8501,7 @@ Type 'registrar <subcommand> help' for more details.
         ps_out = run_cmd("docker ps --format '{{.Names}}' 2>/dev/null") or ""
         running_names = [n.strip() for n in ps_out.split("\n") if n.strip()]
         if db_container not in running_names:
-            print(f"\n{red('Database is not running.')} Restore needs db (and redis) up:")
+            print(f"\n{red('Database is not running.')} Restore needs these up:")
             print(f"  {up_db}")
             if km != "none":
                 self.last_rc = 1
@@ -8297,11 +8521,12 @@ Type 'registrar <subcommand> help' for more details.
             # db container not compose-managed: fall back to blocking on any
             # running voipbin-* container other than db/redis (conservative).
             stack_names = [n for n in running_names if "voipbin" in n]
-        allowed_names = {db_container, redis_container}
+        pg_container = self._pg_container()
+        allowed_names = {db_container, redis_container, pg_container}
         extra = sorted(n for n in stack_names if n not in allowed_names)
         if extra:
             print(f"\n{red('Refusing to restore while services are running.')}")
-            print("  Restore requires ALL services stopped except db and redis. Still running")
+            print("  Restore requires ALL services stopped except db, redis and postgres. Still running")
             print(f"  in the target stack ({project or 'unlabeled'}):")
             for s in extra:
                 print(f"    - {s}")
@@ -8319,6 +8544,20 @@ Type 'registrar <subcommand> help' for more details.
             if km != "none":
                 self.last_rc = 1
             return
+        if not has_pg:
+            # a backup that lists the dump but lost the file must not pass as an old one
+            try:
+                with open(manifest_path) as mf:
+                    listed = POSTGRES_DUMP in (json.load(mf).get("sizes") or {})
+            except (OSError, ValueError, AttributeError, TypeError):
+                listed = None
+            if listed is not False:
+                why = (f"{POSTGRES_DUMP} is listed in manifest.json but missing" if listed
+                       else "manifest.json cannot be read")
+                print(f"{red('✗')} {why} in backups/{ts}/ - aborting. Nothing was changed.")
+                if km != "none":
+                    self.last_rc = 1
+                return
         rc = subprocess.call(["gunzip", "-t", os.path.join(backup_dir, "mysql.sql.gz")]) \
             if os.path.exists(os.path.join(backup_dir, "mysql.sql.gz")) else 1
         if rc != 0:
@@ -8332,9 +8571,40 @@ Type 'registrar <subcommand> help' for more details.
                 print(f"{red('✗')} {problem} - aborting. Nothing was changed.")
                 self.last_rc = 1
                 return
+        pg_running = pg_container in stack_names
+        if has_pg:
+            problem = None
+            if service is None:
+                problem = "Could not read the service list (docker compose config --services)."
+            elif not service:
+                problem = ("This backup holds knowledge bases, but docker-compose.yml has no postgres service. "
+                           "Copy it from docker-compose.yml.dist first.")
+            elif not pg_running or self._pg_psql("SELECT 1;\n").returncode != 0:
+                start = "docker compose up -d postgres" if km == "none" else "voipbin start postgres"
+                problem = f"PostgreSQL is not running (or not ready yet). Start it first:  {start}"
+            if problem:
+                print(f"{red('✗')} {problem}")
+                print("  Nothing was changed.")
+                if km != "none":
+                    self.last_rc = 1
+                return
 
         print(f"\n{bold('Restoring from')} backups/{ts}/")
         print("=" * 50)
+
+        # 0a. Load the PostgreSQL dump next to the live database, before anything changes.
+        if has_pg:
+            print(f"\n{blue('==>')} Loading the PostgreSQL dump into a temporary database...")
+            self._pg_tmp = True
+            ok, errors = self._pg_load(os.path.join(backup_dir, POSTGRES_DUMP))
+            if not ok:
+                print(f"{red('✗')} Could not load {POSTGRES_DUMP}. Nothing was changed.")
+                for line in errors:
+                    print(f"    {line}")
+                print(f"  Run 'restore {ts} --force' again after fixing the problem.")
+                if km != "none":
+                    self.last_rc = 1
+                return
 
         # 0. Komodo state first (adopted installs): when it fails, MySQL is not
         # touched, so no database password gets out of step with Komodo.
@@ -8388,6 +8658,21 @@ Type 'registrar <subcommand> help' for more details.
                     self._restore_komodo_partial()
                 return
             print(f"  {green('✓')} {volume} restored")
+
+        # 2b. PostgreSQL: swap the loaded database in
+        if has_pg:
+            print(f"\n{blue('==>')} Replacing the knowledge base database...")
+            if not self._pg_swap():
+                print(f"{red('✗')} Restoring PostgreSQL failed. The knowledge bases are unchanged, but MySQL (and")
+                print("  recordings) are already restored from this backup. Fix the problem and run")
+                print(f"  'restore {ts} --force' again before starting services.")
+                if km == "adopted":
+                    self._restore_komodo_partial()
+                return
+            self._pg_tmp = False
+            print(f"  {green('✓')} PostgreSQL (knowledge bases) restored")
+        elif service is not False:
+            print(f"\n{yellow('!')} No PostgreSQL dump in this backup - the knowledge bases stay as they are now.")
 
         # 3. Flush Redis AFTER the import: bin-* services read cache-first with
         # 24h TTLs, so stale Redis rows would shadow the restored MySQL state
@@ -8445,13 +8730,30 @@ Type 'registrar <subcommand> help' for more details.
             print(f"  Note: certs/ and versions.lock copies are available in backups/{ts}/config/")
             print("  (not applied automatically - they normally track the git repo state).")
 
+        # 5. The database role keeps the password its volume was created with: align it
+        # with the restored configuration before anything is started.
+        pg_password = self._restore_pg_password(project_dir, service, pg_running)
+
         if km == "adopted":
             rc = self._restore_komodo_converge(project_dir)
+            if rc and pg_password is False:
+                print(f"{yellow('!')} The PostgreSQL password is not set: run the same restore again.")
             if rc:
                 print(f"\n{yellow('!')} The data is restored, but Komodo could not be brought in line with this host (exit {rc}).")
                 print("  Run: sudo ./voipbin komodo setup, then voipbin start")
                 self.last_rc = rc
                 return
+            # converge renders .env.komodo again from the Variables: align once more
+            if service and pg_running:
+                again = self._restore_pg_password(project_dir, service, pg_running)
+                pg_password = pg_password if again is None else again
+
+        if pg_password is False:
+            print(f"\n{red('Restore is not complete:')} the PostgreSQL password could not be set, so rag-manager")
+            print(f"  cannot log in. Run 'restore {ts} --force' again.")
+            if km != "none":
+                self.last_rc = 1
+            return
 
         print(f"\n{bold(green('Restore complete.'))} Next steps:")
         if km == "none":

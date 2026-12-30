@@ -7,13 +7,20 @@ these paths (they only shell out to docker).
 
 T7: seed a marker row -> backup -> verify artifacts + manifest + gunzip -t
 T8: mutate DB (drop the marker) -> restore -> marker row is back, redis flushed
+T9: the same backup restores PostgreSQL: rows are back, a table the backup does not have is
+    gone, the role password matches the restored .env; a truncated dump, a backup without a
+    dump and leftovers of an interrupted restore
+
+Needs db, redis, rabbitmq and postgres of the project voipbin-test running on a disposable
+volume (the knowledge base database is replaced), and recording volumes of that project.
 """
-import importlib.util, os, sys, subprocess, json, glob
+import contextlib, importlib.util, io, os, sys, subprocess, json, glob
 
 WORKTREE = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
 CLI = os.path.join(WORKTREE, "scripts", "voipbin-cli.py")
 DB = "voipbin-test-db-1"
 REDIS = "voipbin-test-redis-1"
+PG = "voipbin-test-postgres-1"
 
 # cmd_restore's stopped-services guard runs `docker compose ps`; point compose
 # at the SAME project the test containers belong to.
@@ -38,6 +45,7 @@ cli.config = {
     "project_dir": WORKTREE,
     "db_container": DB,
     "redis_container": REDIS,
+    "postgres_container": PG,  # the default name belongs to a real install
     "db_password": os.environ.get("MYSQL_ROOT_PASSWORD", "root_password"),
 }
 
@@ -57,6 +65,42 @@ def mysql(q):
         ["docker", "exec", DB, "sh", "-c",
          'exec mysql -uroot -p"${MYSQL_ROOT_PASSWORD:-root_password}" -N -e "$1"', "_", q],
         capture_output=True, text=True).stdout.strip()
+
+def psql(q, db="bin_manager"):
+    r = subprocess.run(["docker", "exec", "-i", PG, "psql", "-X", "-q", "-At", "-U", "voipbin", "-d", db,
+                        "-v", "ON_ERROR_STOP=1"], input=q, capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else "ERR " + r.stderr.strip()
+
+def login(password):
+    """A network login (scram), not the trusted local socket."""
+    r = subprocess.run(["docker", "exec", "-i", PG, "sh", "-c",
+                        'IFS= read -r PGPASSWORD; export PGPASSWORD; '
+                        'psql -X -At -h "$(hostname -i)" -U voipbin -d bin_manager -c "select 1"'],
+                       input=password + "\n", capture_output=True, text=True)
+    return r.stdout.strip() == "1"
+
+def env_password(value=None):
+    prefix = "_".join(("POSTGRES", "PASSWORD")) + chr(61)
+    path = os.path.join(WORKTREE, ".env")
+    lines = open(path).read().splitlines()
+    if value is None:
+        return [l.split(chr(61), 1)[1] for l in lines if l.startswith(prefix)][-1]
+    lines = [prefix + value if l.startswith(prefix) else l for l in lines]
+    open(path, "w").write("\n".join(lines) + "\n")
+
+def restore(ts):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        subprocess.run(["docker", "stop", "voipbin-test-rabbitmq-1"], capture_output=True)
+        cli.cmd_restore([ts, "--force"])
+        subprocess.run(["docker", "start", "voipbin-test-rabbitmq-1"], capture_output=True)
+    print(buf.getvalue())
+    return buf.getvalue()
+
+def databases():
+    return psql("select string_agg(datname, ',' order by datname) from pg_database where not datistemplate", "template1")
+
+SIG = "select count(*), md5(string_agg(id || body, ',' order by id)) from kb"
 
 # make the test project's compose ps see only db/redis running
 # (cmd_restore checks 'docker compose ps' in project_dir — worktree compose
@@ -78,6 +122,13 @@ _has_pw = subprocess.run(["docker", "exec", REDIS, "sh", "-c", 'test -n "$REDIS_
 check("T8 a redis with a password answers NOAUTH without credentials (skipped when the stack has no password)",
       (not _has_pw) or "NOAUTH" in _noauth, repr(_noauth))
 
+# knowledge base content: unicode, a vector column (the extension has to come back)
+psql("drop table if exists kb, later; create extension if not exists vector;"
+     "create table kb(id int primary key, body text, v vector(3));"
+     "insert into kb select g, 'chunk \u00e9\ud55c ' || g, '[1,2,3]' from generate_series(1,500) g;")
+PG_SIG = psql(SIG)
+ORIGINAL_PW = env_password()
+
 # --- T7 backup ---
 ts = cli._do_backup(WORKTREE)
 check("T7 backup returned ts", bool(ts), str(ts))
@@ -98,7 +149,16 @@ check("T7 file mode 600", oct(os.stat(gz).st_mode & 0o777) == "0o600", oct(os.st
 check("T7 config/.env or versions.lock copied",
       os.path.exists(os.path.join(bdir, "config", "versions.lock")))
 
+pgd = os.path.join(bdir, "postgres.dump")
+check("T9 postgres.dump is in the backup (600) and in the manifest",
+      os.path.getsize(pgd) > 1000 and oct(os.stat(pgd).st_mode & 0o777) == "0o600" and "postgres.dump" in man["sizes"])
+
 # --- mutate: simulate post-backup damage ---
+psql("update kb set body = 'DAMAGED' where id <= 10; delete from kb where id > 400; create table later(id int);")
+# as if this were another install: a volume initialized with another password
+NEW_PW = "other-install-password"
+psql("alter role voipbin password '%s'" % NEW_PW)
+env_password(NEW_PW)
 mysql("UPDATE bin_manager.t7_marker SET note='DAMAGED' WHERE id=1;")
 assert mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;") == "DAMAGED"
 
@@ -118,6 +178,50 @@ check("T8 marker row restored to pre-backup state", note == "pre-backup-state", 
 stale = subprocess.run(["docker", "exec", REDIS, "redis-cli", "GET", "t8stale"],
                        capture_output=True, text=True).stdout.strip()
 check("T8 redis FLUSHALL removed stale key", stale == "", repr(stale))
+
+check("T9 PostgreSQL rows are the backed up ones", psql(SIG) == PG_SIG, (psql(SIG), PG_SIG))
+check("T9 a table the backup does not have is gone", psql("select to_regclass('public.later') is null") == "t")
+check("T9 the role password matches the restored .env again",
+      env_password() == ORIGINAL_PW and login(ORIGINAL_PW) and not login(NEW_PW))
+logs = subprocess.run(["docker", "logs", PG], capture_output=True, text=True)
+check("T9 the password is not in the server log", ORIGINAL_PW not in logs.stdout + logs.stderr)
+check("T9 no temporary or previous database is left", databases() == "bin_manager,postgres", databases())
+
+# a truncated dump is refused before anything changes
+whole = open(pgd, "rb").read()
+open(pgd, "wb").write(whole[:len(whole) * 6 // 10])
+psql("update kb set body = 'LIVE' where id = 1")
+mysql("UPDATE bin_manager.t7_marker SET note='LIVE' WHERE id=1;")
+out = restore(ts)
+check("T9 truncated dump: nothing changed (PostgreSQL, MySQL), temporary database removed",
+      "Nothing was changed" in out and psql("select body from kb where id = 1") == "LIVE"
+      and mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;") == "LIVE" and databases() == "bin_manager,postgres",
+      databases())
+open(pgd, "wb").write(whole)
+
+# leftovers of an interrupted restore, and the live database gone
+psql("create database voipbin_restore; create database voipbin_restore_old;", "template1")
+psql("drop database bin_manager with (force);", "template1")
+with open(os.path.join(WORKTREE, ".voipbin-op.lock"), "w") as f:
+    f.write("restore pid=999999 then\n")
+out = restore(ts)
+check("T9 rerun after an interruption (leftover databases and lock, no live database) completes",
+      "Restore complete" in out and psql(SIG) == PG_SIG and "voipbin_restore," not in databases() + ",", (databases(), psql(SIG)))
+psql("drop database if exists voipbin_restore_old with (force);", "template1")
+
+# a backup made without PostgreSQL leaves the knowledge bases alone, running or not
+os.remove(pgd)
+man["sizes"].pop("postgres.dump")
+json.dump(man, open(os.path.join(bdir, "manifest.json"), "w"))
+psql("update kb set body = 'KEPT' where id = 1")
+out = restore(ts)
+check("T9 old backup: restored, knowledge bases kept", "Restore complete" in out
+      and psql("select body from kb where id = 1") == "KEPT", out[-300:])
+subprocess.run(["docker", "stop", PG], capture_output=True)
+out = restore(ts)
+subprocess.run(["docker", "start", PG], capture_output=True)
+check("T9 old backup with postgres stopped: restored, says the password was not set",
+      "Restore complete" in out and "its password was not set" in out, out[-400:])
 
 print()
 failed = [r for r in results if not r[1]]

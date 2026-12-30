@@ -88,6 +88,7 @@ ALLOW_MESSAGE = {
     # restore guidance: the none branch keeps the historic hint for the
     # databases it starts, the Komodo branch prints the voipbin command
     ("voipbin-cli.py", "cmd_restore"),
+    ("voipbin-cli.py", "_restore_run"),
     # the provider key hint carries the environment file prefix in a variable;
     # the progress label names the pull that the helper routes by mode;
     # the rollback hint prints the voipbin command when Komodo is in use

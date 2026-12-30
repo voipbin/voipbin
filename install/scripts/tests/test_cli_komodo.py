@@ -16,9 +16,11 @@ Two kinds of tests:
 Run: python3 scripts/tests/test_cli_komodo.py      (no pytest needed)
 """
 import contextlib
+import fcntl
 import gzip
 import importlib.util
 import io
+import json
 import os
 import re
 import shutil
@@ -75,7 +77,8 @@ case "$1 $2" in
   "info "*) exit 0;;
   "ps -a") cat "$T/docker_ps_all" 2>/dev/null; exit 0;;
   "volume ls") cat "$T/docker_volumes" 2>/dev/null; exit 0;;
-  "compose config") if [[ "$3" == "--services" ]]; then cat "$T/compose_services" 2>/dev/null || echo app; fi; exit 0;;
+  "compose config") if [[ "$3" == "--services" ]]; then cat "$T/compose_services" 2>/dev/null || echo app
+      elif [[ "$3" == "--format" ]]; then cat "$T/compose_json" 2>/dev/null; fi; exit 0;;
   "compose ps")
      if [[ "$3" == "-a" && "$4" == "-q" ]]; then echo "vfy-app"; exit 0; fi
      if [[ "$3" == "-q" ]]; then echo "cid-$4"; exit 0; fi
@@ -88,8 +91,12 @@ case "$1 $2" in
   "inspect vfy-app") echo '[{"Name":"/app","Config":{"Labels":{"com.docker.compose.service":"app"}},"State":{"Status":"running"}}]'; exit 0;;
   "inspect voipbin-db") echo "proj"; exit 0;;
   "run --rm") echo 200; exit 0;;
-  "exec -i") cat > /dev/null; exit 0;;
-  "exec "*) if [[ "$*" == *FLUSHALL* ]]; then if [[ -f "$T/redis_reply" ]]; then cat "$T/redis_reply"; else echo OK; fi; exit 0; fi
+  "exec -i") if [[ "$3" != voipbin-postgres ]]; then cat > /dev/null; exit 0; fi
+      in="$T/pg_in.$$"; cat > "$in"; cat "$in" >> "$T/pg_stdin"; echo "PGSTDIN-END" >> "$T/pg_stdin"
+      if [[ -s "$T/pg_stdin_fail" ]] && grep -qEf "$T/pg_stdin_fail" "$in"; then rm -f "$in"; exit 1; fi
+      grep -q has_db "$in" && echo swapped-old; rm -f "$in"; exit 0;;
+  "exec "*) if [[ "$*" == *pg_dump* && -f "$T/pg_dump_partial" ]]; then echo "half-a-dump"; exit 1; fi
+             if [[ "$*" == *FLUSHALL* ]]; then if [[ -f "$T/redis_reply" ]]; then cat "$T/redis_reply"; else echo OK; fi; exit 0; fi
             if [[ "$*" == *dump* ]]; then echo "dump-bytes"; fi; exit 0;;
 esac
 exit 0
@@ -108,7 +115,8 @@ def setup_stubs():
 def docker_cfg(**files):
     """Set the content of the stub's data files (None removes the file)."""
     for name in ("docker_fail", "docker_ps_all", "docker_ps", "docker_volumes", "compose_services",
-                 "ps_services", "ps_status", "docker_ps_stack", "redis_reply"):
+                 "ps_services", "ps_status", "docker_ps_stack", "redis_reply",
+                 "compose_json", "pg_stdin_fail", "pg_dump_partial"):
         path = os.path.join(TMP, name)
         if name in files and files[name] is not None:
             with open(path, "w") as f:
@@ -117,7 +125,7 @@ def docker_cfg(**files):
             os.remove(path)
         elif name in files and files[name] is None and os.path.exists(path):
             os.remove(path)
-    for p in (LOG, ENVLOG):
+    for p in (LOG, ENVLOG, os.path.join(TMP, "pg_stdin")):
         open(p, "w").close()
 
 
@@ -1440,6 +1448,232 @@ def group_restore():
 
 
 # ==============================================================================
+# G12 PostgreSQL in backup and restore
+# ==============================================================================
+PG = "voipbin-postgres"
+PG_PASSWORD = SENTINEL + "-pg$x"
+
+
+def pg_json(password=PG_PASSWORD):
+    return json.dumps({"services": {"postgres": {"environment": {"POSTGRES_PASSWORD": password.replace("$", "$$")}}}})
+
+
+def pgin():
+    with open(os.path.join(TMP, "pg_stdin")) as f:
+        return f.read()
+
+
+def pg_env(name, adopted=False, running=True, services="db\nredis\npostgres\n", dump=True, password=PG_PASSWORD,
+           manifest="{}", extra_ps="", **cfg):
+    d = project(name, adopted=adopted, versions_lock=True)
+    stack = "voipbin-db\nvoipbin-redis\n" + (PG + "\n" if running else "") + extra_ps
+    docker_cfg(docker_ps=stack + "voipbin-komodo-mongo\n", docker_ps_stack=stack,
+               docker_ps_all="voipbin-db\nvoipbin-redis\nvoipbin-komodo-core\nvoipbin-komodo-mongo\n",
+               compose_services=services, compose_json=pg_json(password), **cfg)
+    ts = make_backup(d, adopted)
+    b = os.path.join(d, "backups", ts)
+    if dump:
+        write(os.path.join(b, "postgres.dump"), "PGDMP-bytes", 0o600)
+    write(os.path.join(b, "manifest.json"), manifest)
+    return d, ts
+
+
+def pg_run(d, ts, adopted=False, **fake_attrs):
+    with (Fake(**fake_attrs) if adopted else NoBridge()) as fake:
+        cli, out = restore(d, ts, fake)
+    return cli, out, fake
+
+
+def changed():
+    """Did the restore touch MySQL or try to replace the knowledge base database?"""
+    return "DOCKER:exec -i voipbin-db" in dlog() or "has_db" in pgin()
+
+
+def alters():
+    return pgin().count("ALTER ROLE")
+
+
+def group_postgres():
+    print("G12 PostgreSQL")
+    # --- backup
+    for adopted in (False, True):
+        d = project("g12_b%d" % adopted, adopted=adopted, versions_lock=True)
+        docker_cfg(docker_ps="voipbin-db\n", compose_services="db\npostgres\n")
+        cli = new_cli()
+        with (Fake() if adopted else NoBridge()), in_dir(d):
+            res = [None]
+            out = capture(lambda: res.__setitem__(0, cli._do_backup(d)))
+        b = os.path.join(d, "backups", res[0] or "none")
+        dump = os.path.join(b, "postgres.dump")
+        line = [l for l in dlog().splitlines() if "pg_dump" in l]
+        check("G12.1 adopted=%s: postgres.dump (600) is in the backup and its manifest, taken with the container's "
+              "own user and database names" % adopted,
+              bool(res[0]) and os.path.getsize(dump) > 0 and stat.S_IMODE(os.stat(dump).st_mode) == 0o600
+              and "postgres.dump" in json.load(open(os.path.join(b, "manifest.json")))["sizes"]
+              and len(line) == 1 and "exec voipbin-postgres" in line[0] and '"${POSTGRES_USER:-postgres}"' in line[0]
+              and '"${POSTGRES_DB:-$u}"' in line[0] and "-Fc" in line[0], (out[-400:], line))
+    for label, cfg, want in (
+            ("pg_dump fails", dict(compose_services="postgres\n", docker_fail="pg_dump"), "voipbin start postgres"),
+            ("pg_dump fails after writing part of the dump", dict(compose_services="postgres\n", pg_dump_partial="1"),
+             "pg_dump failed"),
+            ("the service list cannot be read", dict(docker_fail="config --services"), "service list")):
+        d = project("g12_bfail", versions_lock=True)
+        docker_cfg(docker_ps="voipbin-db\n", **cfg)
+        cli = new_cli()
+        with NoBridge(), in_dir(d):
+            res = [0]
+            out = capture(lambda: res.__setitem__(0, cli._do_backup(d)))
+        check("G12.2 %s: the whole backup fails, nothing is left, the reason is said" % label,
+              res[0] is None and os.listdir(os.path.join(d, "backups")) == [] and want in out, (res, out[-400:]))
+    d = project("g12_bnone", versions_lock=True)
+    docker_cfg(docker_ps="voipbin-db\n", compose_services="db\n")
+    cli = new_cli()
+    with NoBridge(), in_dir(d):
+        res = [None]
+        out = capture(lambda: res.__setitem__(0, cli._do_backup(d)))
+    check("G12.3 no postgres service: said so, the backup succeeds without a dump",
+          bool(res[0]) and "no postgres service" in out and "pg_dump" not in dlog(), out[-400:])
+
+    # --- restore with a dump
+    for adopted in (False, True):
+        d, ts = pg_env("g12_ok%d" % adopted, adopted=adopted)
+        cli, out, fake = pg_run(d, ts, adopted)
+        log, sql = dlog(), pgin()
+        load = log.find("pg_restore")
+        mysql = log.find("DOCKER:exec -i voipbin-db")
+        check("G12.4 adopted=%s: the dump is loaded before MySQL, swapped in after it, then the password is set" % adopted,
+              "Restore complete" in out and 0 <= load < mysql and sql.find("CREATE DATABASE voipbin_restore") >= 0
+              and 0 <= sql.find("has_db") < sql.find("ALTER ROLE") and cli.last_rc == 0, (out[-900:], log))
+        check("G12.4b adopted=%s: both renames are inside one transaction" % adopted,
+              0 <= sql.find("BEGIN;") < sql.find('RENAME TO voipbin_restore_old') < sql.find('ALTER DATABASE voipbin_restore RENAME')
+              < sql.find("COMMIT;"), sql)
+        check("G12.5 adopted=%s: the password is only on stdin (with $ unescaped), statement logging off first, "
+              "never in an argument or the output" % adopted,
+              PG_PASSWORD + "\n" in sql and SENTINEL not in log and SENTINEL not in out
+              and 0 <= sql.find("log_min_error_statement = 'panic'") < sql.find("ALTER ROLE")
+              and sql.find("log_statement = 'none'") < sql.find("ALTER ROLE"), (sql[-600:], out[-300:]))
+        check("G12.6 adopted=%s: aligned %s" % (adopted, "before and after the convergence" if adopted else "once"),
+              alters() == (2 if adopted else 1), alters())
+        check("G12.7 adopted=%s: no temporary database is dropped after the swap, the locks are gone" % adopted,
+              sql.rfind("DROP DATABASE IF EXISTS voipbin_restore WITH") < sql.find("has_db")
+              and not os.path.exists(os.path.join(d, ".voipbin-op.lock")), sql[-500:])
+
+    for label, cfg in (("a damaged dump", dict(docker_fail="pg_restore")),
+                       ("the temporary database cannot be created", dict(pg_stdin_fail="CREATE DATABASE"))):
+        d, ts = pg_env("g12_load", adopted=True, **cfg)
+        cli, out, fake = pg_run(d, ts, True)
+        check("G12.8 %s: nothing is changed (no Komodo, MySQL or swap), the temporary database is dropped, exit 1" % label,
+              not changed() and "DOCKER:stop" not in dlog() and "Nothing was changed" in out and cli.last_rc == 1
+              and pgin().rfind("DROP DATABASE IF EXISTS voipbin_restore WITH") > pgin().find("CREATE DATABASE")
+              and "Restore complete" not in out, (out[-600:], pgin()))
+
+    d, ts = pg_env("g12_swap", adopted=True, pg_stdin_fail="has_db")
+    cli, out, fake = pg_run(d, ts, True)
+    check("G12.9 the swap fails: knowledge bases unchanged, run again, temporary database dropped, no password change",
+          "knowledge bases are unchanged" in out and "again" in out and "Restore complete" not in out and cli.last_rc == 1
+          and alters() == 0 and pgin().rfind("DROP DATABASE IF EXISTS voipbin_restore WITH") > pgin().find("has_db"),
+          (out[-700:], pgin()[-300:]))
+    d, ts = pg_env("g12_mysql", docker_fail="exec -i voipbin-db")
+    cli, out, fake = pg_run(d, ts)
+    check("G12.10 MySQL fails after the load: the live knowledge bases are not touched, temporary database dropped",
+          "has_db" not in pgin() and pgin().rfind("DROP DATABASE IF EXISTS voipbin_restore WITH") > pgin().find("CREATE DATABASE"),
+          pgin())
+
+    for adopted in (False, True):
+        start = "voipbin start postgres" if adopted else "docker compose up -d postgres"
+        for label, kw, want in (("postgres is not running", dict(running=False), start),
+                                ("postgres does not answer", dict(pg_stdin_fail="SELECT 1;"), start),
+                                ("no postgres service", dict(services="db\n"), "docker-compose.yml.dist"),
+                                ("unreadable service list", dict(docker_fail="config --services"), "service list")):
+            d, ts = pg_env("g12_ref", adopted=adopted, **kw)
+            cli, out, fake = pg_run(d, ts, adopted)
+            check("G12.11 adopted=%s, %s: refused before anything changes, says what to do" % (adopted, label),
+                  want in out and not changed() and "CREATE DATABASE" not in pgin() and "DOCKER:stop" not in dlog()
+                  and "Restore complete" not in out and cli.last_rc == (1 if adopted else 0), (out[-500:], cli.last_rc))
+        d, ts = pg_env("g12_rag", adopted=adopted, extra_ps="voipbin-rag-mgr\n")
+        cli, out, fake = pg_run(d, ts, adopted)
+        check("G12.12 adopted=%s: rag-manager still running is refused; postgres is allowed; the hint starts it too" % adopted,
+              "voipbin-rag-mgr" in out and "- voipbin-postgres" not in out and not changed()
+              and ("voipbin start redis && voipbin start postgres" if adopted else "up -d db redis postgres") in out, out[-500:])
+
+    d, ts = pg_env("g12_manifest", dump=False, manifest='{"sizes": {"postgres.dump": 10}}')
+    cli, out, fake = pg_run(d, ts)
+    check("G12.13 the manifest lists a dump that is gone: refused, nothing changed",
+          "listed in manifest.json but missing" in out and not changed() and "Restore complete" not in out, out[-400:])
+    d, ts = pg_env("g12_manifest2", dump=False, manifest="{broken")
+    cli, out, fake = pg_run(d, ts)
+    check("G12.14 an unreadable manifest and no dump: refused, nothing changed",
+          "cannot be read" in out and not changed(), out[-400:])
+
+    # --- old backups (no dump)
+    d, ts = pg_env("g12_old", dump=False)
+    cli, out, fake = pg_run(d, ts)
+    check("G12.15 old backup, postgres running: restored as before, knowledge bases kept, password aligned",
+          "Restore complete" in out and "knowledge bases stay as they are" in out and "pg_restore" not in dlog()
+          and "has_db" not in pgin() and alters() == 1, out[-500:])
+    d, ts = pg_env("g12_old_down", dump=False, running=False)
+    cli, out, fake = pg_run(d, ts)
+    check("G12.16 old backup, postgres stopped: restored, says the password was not set and what that can mean",
+          "Restore complete" in out and "may not be able to" in out and alters() == 0, out[-600:])
+    d, ts = pg_env("g12_old_unread", dump=False, docker_fail="config --services")
+    cli, out, fake = pg_run(d, ts)
+    check("G12.17 old backup, unreadable service list: warns and restores",
+          "Restore complete" in out and "password was not checked" in out and alters() == 0, out[-500:])
+    d, ts = pg_env("g12_old_none", dump=False, running=False, services="db\n")
+    docker_cfg(docker_ps="", compose_services="db\n")
+    cli, out, fake = pg_run(d, ts)
+    check("G12.18 old backup, no postgres service: the hint does not name postgres",
+          "up -d db redis\n" in out, out[-300:])
+
+    # --- password problems
+    d, ts = pg_env("g12_nopw", password="")
+    cli, out, fake = pg_run(d, ts)
+    check("G12.19 an empty password in the restored configuration: not changed, warned",
+          "Restore complete" in out and "was not changed" in out and alters() == 0, out[-500:])
+    for adopted in (False, True):
+        d, ts = pg_env("g12_alter%d" % adopted, adopted=adopted, docker_fail="read -r VB_PW")
+        cli, out, fake = pg_run(d, ts, adopted)
+        check("G12.20 adopted=%s: setting the password fails: not reported complete, run again (exit %d)" % (adopted, adopted),
+              "Restore is not complete" in out and "Restore complete" not in out and cli.last_rc == int(adopted),
+              (out[-500:], cli.last_rc))
+    d, ts = pg_env("g12_conv", adopted=True)
+    cli, out, fake = pg_run(d, ts, True, core_ok=False)
+    check("G12.21 the convergence fails: the password was already set",
+          alters() == 1 and cli.last_rc != 0 and "Restore complete" not in out, (alters(), out[-400:]))
+    d, ts = pg_env("g12_conv2", adopted=True, docker_fail="read -r VB_PW")
+    cli, out, fake = pg_run(d, ts, True, core_ok=False)
+    check("G12.22 both the password and the convergence fail: both are said",
+          "password is not set" in out and "komodo setup" in out, out[-500:])
+
+    # --- locks
+    d, ts = pg_env("g12_lock")
+    write(os.path.join(d, ".voipbin-op.lock"), "backup pid=%d now\n" % os.getpid())
+    cli, out, fake = pg_run(d, ts)
+    check("G12.23 a running backup: restore is refused, nothing changed, the lock stays",
+          "in progress" in out and not changed() and "pg_restore" not in dlog()
+          and os.path.exists(os.path.join(d, ".voipbin-op.lock")), out[-400:])
+    write(os.path.join(d, ".voipbin-op.lock"), "restore pid=1 then\n")
+    cli, out, fake = pg_run(d, ts)
+    check("G12.24 the lock of an interrupted restore is removed and the same restore runs to the end",
+          "interrupted restore" in out and "Restore complete" in out
+          and not os.path.exists(os.path.join(d, ".voipbin-op.lock")), out[-600:])
+    d, ts = pg_env("g12_twice")
+    fd = os.open(d, os.O_RDONLY)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    write(os.path.join(d, ".voipbin-op.lock"), "restore pid=1 then\n")
+    cli, out, fake = pg_run(d, ts)
+    check("G12.25 while another restore holds the install, a second one changes nothing and leaves the lock",
+          "Another restore is running" in out and not changed() and "CREATE DATABASE" not in pgin()
+          and os.path.exists(os.path.join(d, ".voipbin-op.lock")), out[-400:])
+    os.close(fd)
+    os.remove(os.path.join(d, ".voipbin-op.lock"))
+    cli, out, fake = pg_run(d, ts)
+    cli, out, fake = pg_run(d, ts)
+    check("G12.26 the lock is released: the next restore in the same process runs", "Restore complete" in out, out[-400:])
+    docker_cfg()
+
+
+# ==============================================================================
 # G8b backup refuses a broken Komodo state, G11 clean
 # ==============================================================================
 def group_backup_broken_and_clean():
@@ -1525,7 +1759,7 @@ def main():
     try:
         for group in (group_install, group_none_lifecycle, group_adopted_lifecycle, group_update_preexec,
                       group_update_resumed, group_verify, group_unpinned, group_komodo_command,
-                      group_env_check, group_status, group_backup, group_restore,
+                      group_env_check, group_status, group_backup, group_restore, group_postgres,
                       group_backup_broken_and_clean, group_hygiene):
             run_group(group)
     finally:
