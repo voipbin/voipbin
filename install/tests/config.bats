@@ -845,3 +845,36 @@ service_block() {
 
     [[ "$block" == *'ports: !reset []'* ]]
 }
+
+# =============================================================================
+# Recording upload and image pins
+# =============================================================================
+
+# The asterisk call and conference proxies upload recordings. Without the key
+# file they cannot get a Google token and every upload fails.
+@test "docker-compose.yml.dist gives the recording proxies GOOGLE_APPLICATION_CREDENTIALS and the key file mount" {
+    for svc in asterisk-call-proxy asterisk-conference-proxy; do
+        block="$(sed -n "/^  $svc:/,/^  [a-z]/p" "$PROJECT_ROOT/docker-compose.yml.dist")"
+        grep -qxF -- '      - GOOGLE_APPLICATION_CREDENTIALS=/tmp/google_service_account.json' <<< "$block" || return 1
+        grep -qxF -- '      - ${GOOGLE_APPLICATION_CREDENTIALS:-./config/dummy-gcp-credentials.json}:/tmp/google_service_account.json:ro' <<< "$block" || return 1
+    done
+}
+
+# Fresh installs run the digests written in the compose file, updates sync them
+# from the lock, so the two must not drift. bin-sentinel-manager is pinned in the
+# lock only (LOCK_ONLY_IMAGES in scripts/sync-compose-images.sh).
+@test "docker-compose.yml.dist and versions.lock.dist pin the same voipbin images" {
+    run python3 - "$PROJECT_ROOT/versions.lock.dist" "$PROJECT_ROOT/docker-compose.yml.dist" <<'PY'
+import json, re, sys
+lock = json.load(open(sys.argv[1]))["images"]
+pins = {}
+for name, digest in re.findall(r"^\s*image:\s*(voipbin/[\w.-]+)@(sha256:[0-9a-f]{64})\s*$", open(sys.argv[2]).read(), re.M):
+    pins.setdefault(name, set()).add(digest)
+bad = [f"{n}: compose {sorted(d)} lock {lock.get(n)}" for n, d in pins.items() if d != {lock.get(n)}]
+bad += [f"{n}: pinned in the lock, missing in compose" for n in lock if n not in pins and n != "voipbin/bin-sentinel-manager"]
+print("\n".join(bad))
+sys.exit(1 if bad or not pins else 0)
+PY
+    echo "$output"
+    [[ "$status" -eq 0 ]]
+}

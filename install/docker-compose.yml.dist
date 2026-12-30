@@ -389,7 +389,7 @@ services:
   # probes, so a probe leaves from the socket real calls use. The token must
   # equal kamailio's PROVIDER_PROBE_TOKEN (both read KAMAILIO_PROBE_TOKEN).
   kamailio-proxy:
-    image: voipbin/voip-kamailio-proxy@sha256:6ed8b727b58e90d5df1968e16c3a1fbdcb22d4a7472463ec0955267872bd46f2
+    image: voipbin/voip-kamailio-proxy@sha256:bf59e507d38c207fc11dc6fdbeb96d9e69f8aa9dc79f584a8d32af9234a6042c
     container_name: voipbin-kamailio-proxy
     restart: always
     logging: *default-logging
@@ -463,7 +463,7 @@ services:
   # cmd_restart, which enforces this pairing automatically). Never restart
   # asterisk-call in isolation.
   asterisk-call-proxy:
-    image: voipbin/voip-asterisk-proxy@sha256:d5403339c275fafed6a9ac731ddc2de6b3d086525b835477e376d237a44412b5
+    image: voipbin/voip-asterisk-proxy@sha256:5ffbe06c668288394d78d6cc56bd912939c598c0ec2154ed147af19af7d09775
     logging: *default-logging
     restart: unless-stopped
     network_mode: "service:asterisk-call"
@@ -494,8 +494,12 @@ services:
       - REDIS_DATABASE=1
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - KUBERNETES_DISABLED=true
+      # The proxy uploads finished recordings to Google Cloud Storage and reads
+      # the service account key from this file, like the other Google services.
+      - GOOGLE_APPLICATION_CREDENTIALS=/tmp/google_service_account.json
     volumes:
       - asterisk-call-recording:/var/spool/asterisk/recording
+      - ${GOOGLE_APPLICATION_CREDENTIALS:-./config/dummy-gcp-credentials.json}:/tmp/google_service_account.json:ro
 
   # Asterisk Conference Server - handles conference/confbridge calls
   asterisk-conference:
@@ -537,7 +541,7 @@ services:
   # network_mode: "service:". See the identical note on asterisk-call-proxy
   # above — always restart together with asterisk-conference, never alone.
   asterisk-conference-proxy:
-    image: voipbin/voip-asterisk-proxy@sha256:d5403339c275fafed6a9ac731ddc2de6b3d086525b835477e376d237a44412b5
+    image: voipbin/voip-asterisk-proxy@sha256:5ffbe06c668288394d78d6cc56bd912939c598c0ec2154ed147af19af7d09775
     logging: *default-logging
     restart: unless-stopped
     network_mode: "service:asterisk-conference"
@@ -568,8 +572,12 @@ services:
       - REDIS_DATABASE=1
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - KUBERNETES_DISABLED=true
+      # The proxy uploads finished recordings to Google Cloud Storage and reads
+      # the service account key from this file, like the other Google services.
+      - GOOGLE_APPLICATION_CREDENTIALS=/tmp/google_service_account.json
     volumes:
       - asterisk-conf-recording:/var/spool/asterisk/recording
+      - ${GOOGLE_APPLICATION_CREDENTIALS:-./config/dummy-gcp-credentials.json}:/tmp/google_service_account.json:ro
 
   # Asterisk Registrar Server - handles SIP registration for extensions
   asterisk-registrar:
@@ -608,7 +616,7 @@ services:
   # network_mode: "service:". See the identical note on asterisk-call-proxy
   # above — always restart together with asterisk-registrar, never alone.
   asterisk-registrar-proxy:
-    image: voipbin/voip-asterisk-proxy@sha256:d5403339c275fafed6a9ac731ddc2de6b3d086525b835477e376d237a44412b5
+    image: voipbin/voip-asterisk-proxy@sha256:5ffbe06c668288394d78d6cc56bd912939c598c0ec2154ed147af19af7d09775
     logging: *default-logging
     restart: unless-stopped
     network_mode: "service:asterisk-registrar"
@@ -644,7 +652,7 @@ services:
   # ===========================================================================
 
   agent-manager:
-    image: voipbin/bin-agent-manager@sha256:9f4a944f722cee59f20f4d45548cd2e96585d03ff6dc834bb9637ecdc4886418
+    image: voipbin/bin-agent-manager@sha256:6f1e642add1bc6d7a85cc53690c1001548e23a5bdca09e25fc33105c249b93c4
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -672,7 +680,7 @@ services:
     command: ./agent-manager
 
   ai-manager:
-    image: voipbin/bin-ai-manager@sha256:680f43490a8c2d0a498db9b1ae1b83ff77be0c5c2e3c8ed23698d56fce2abfbf
+    image: voipbin/bin-ai-manager@sha256:addc48b8ff192485b1b7d97533421ff05119b9d8f789fcc7f6ff2978de2a3427
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -724,7 +732,7 @@ services:
     command: ./ai-manager
 
   api-manager:
-    image: voipbin/bin-api-manager@sha256:df38cd1ea72b8c8ba2bada3ea95009b2ad823ea1d92cf2498dd4d64befcfacbf
+    image: voipbin/bin-api-manager@sha256:631422ea4c5c3e3c3c85562f48b80c5683f5ec8f5cda71aa6a276feebb3eacdb
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -765,7 +773,7 @@ services:
     command: ./api-manager
 
   billing-manager:
-    image: voipbin/bin-billing-manager@sha256:e95fcb056660586d306eb374435ac499fc9b076a20a7628f99d68b90013200c8
+    image: voipbin/bin-billing-manager@sha256:25e3ba64cbd40c47a47cb1377952e890b0a3753b6a21b9842727c7f1026783fc
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -793,7 +801,7 @@ services:
     command: ./billing-manager
 
   call-manager:
-    image: voipbin/bin-call-manager@sha256:62a789904cdf042c50a61c3428a27c83efc727c4c62c0ba026f0df29a968797a
+    image: voipbin/bin-call-manager@sha256:aba13efdf5b64bdc9899526a6f77cc8b9e281ff474c2679a6357cecfd47a1e47
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -829,7 +837,7 @@ services:
     command: ./call-manager
 
   campaign-manager:
-    image: voipbin/bin-campaign-manager@sha256:8674e7070365b173e362deefab352b2e89fe3eb6fe4e0ffb59acb0b1eb228fd1
+    image: voipbin/bin-campaign-manager@sha256:6070ccab789ad6b7939af0833608ebcda253470e5e9548804eace6a20b7b5c23
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -857,7 +865,7 @@ services:
     command: ./campaign-manager
 
   contact-manager:
-    image: voipbin/bin-contact-manager@sha256:4585603845e9074f7cb0e4d21e408365298bf138f1856dbaa5ebd3184392ad59
+    image: voipbin/bin-contact-manager@sha256:e9c669afbde71e51536471d6bbe29427b54479bb8b92beb60a70d8d0a5ce0d92
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -884,7 +892,7 @@ services:
     command: ./contact-manager
 
   conference-manager:
-    image: voipbin/bin-conference-manager@sha256:568069388b38ea43afa46df52b00f40fc6024316e3424141b21b8e0d0bfc6d17
+    image: voipbin/bin-conference-manager@sha256:d87907e6b0f0147b19d35273ff3e237e0ead5524a9d19195e2ef47eb1252493a
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -912,7 +920,7 @@ services:
     command: ./conference-manager
 
   conversation-manager:
-    image: voipbin/bin-conversation-manager@sha256:a5d188d9c728aca8d1a3218bfc5871ff0d4fb7bf1c921dbf19d6f921f027b741
+    image: voipbin/bin-conversation-manager@sha256:fe8da0d42899ed70e3f7e2451e9f699d4370c08b94f26bc36354e29a3282af7e
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -943,7 +951,7 @@ services:
     command: ./conversation-manager
 
   customer-manager:
-    image: voipbin/bin-customer-manager@sha256:ceb69b17acaa9f820c0bf961da7ff3eacfde75c01757d4a06dbead3d01332e5a
+    image: voipbin/bin-customer-manager@sha256:34c43db398e10b9108e5f4afad56bd96d6ba7db619203bf70dc83c187788f993
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -977,7 +985,7 @@ services:
   # container_name is pinned because the image ships a direct-control CLI that
   # ops scripts docker-exec into, same precedent as voipbin-customer-mgr.
   direct-manager:
-    image: voipbin/bin-direct-manager@sha256:4bdee6d77a4df395292b3267afa26c32c4e356766a55a6ed66e4a4a719ea2743
+    image: voipbin/bin-direct-manager@sha256:ba599537ac8f5740e8767bd147689edc1c9ff079dc3c45dfb358e54480606ad1
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1005,7 +1013,7 @@ services:
     command: ./direct-manager
 
   email-manager:
-    image: voipbin/bin-email-manager@sha256:fd7c54422b27645b656770ba6b51dd17761a4eeffe7bcd780e0a21e630625bad
+    image: voipbin/bin-email-manager@sha256:19fd1b71262dc0ff3a2f169e1a33ab355e9802a665d6b2c2ca6666a80389cdd2
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1038,7 +1046,7 @@ services:
     command: ./email-manager
 
   flow-manager:
-    image: voipbin/bin-flow-manager@sha256:af9e75795204c4916739207a18d4405933612cf9e34511fd02d42978fdd0f2df
+    image: voipbin/bin-flow-manager@sha256:2c2eb344accfdffcc8766d501e04a3e432ecc60690f9d31ed5126257058c1b5d
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1066,7 +1074,7 @@ services:
     command: ./flow-manager
 
   hook-manager:
-    image: voipbin/bin-hook-manager@sha256:1198f854b8593f3f496654e97c308bb039188614c824904b2fafbe6dc3b78b52
+    image: voipbin/bin-hook-manager@sha256:c32f6317e2905b6d14105d37a4415c1f90481f302612acad3ba9d7f99a26072d
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1107,7 +1115,7 @@ services:
   # tts-manager, which both need the Google key file; AWS credentials or the local
   # sidecars do not replace it.
   interpret-manager:
-    image: voipbin/bin-interpret-manager@sha256:35ba0b87b282bc78bf77266f2cb271cb2e2cf64b5e7fbb4d9dffa9968f9c4c23
+    image: voipbin/bin-interpret-manager@sha256:4bfb0f1a912a21de364a94b4c92c1670ddb94b822db21469600c88f4b30c744e
     logging: *default-logging
     restart: always
     depends_on:
@@ -1131,7 +1139,7 @@ services:
     command: ./interpret-manager
 
   message-manager:
-    image: voipbin/bin-message-manager@sha256:2761f2a9f531941675947bf1542b4ddb727ff94949ede7bce93f2e446a883572
+    image: voipbin/bin-message-manager@sha256:e0977bba7f59f6c095cb6ceb1ceb5da18c6a048efd501f0613fbd360e50b900d
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1166,7 +1174,7 @@ services:
     command: ./message-manager
 
   number-manager:
-    image: voipbin/bin-number-manager@sha256:051c5c65379175a88fbba0b2c178da8456cc93e4183b4a1a3fcb80f4ef20688d
+    image: voipbin/bin-number-manager@sha256:2d862f22d30065027742614ee0a2b7729ebee358419c7a5b260ac646e33d6475
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1202,7 +1210,7 @@ services:
     command: ./number-manager
 
   outdial-manager:
-    image: voipbin/bin-outdial-manager@sha256:c88ef5d88e99a1dd7a02c425e32db5252a98397b2e5cff5064fae9f93dcbe2f3
+    image: voipbin/bin-outdial-manager@sha256:6163e9d219ac5ead976932ddf9e7e61497c5b3553916466bd0eafa7c17a300a0
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1230,7 +1238,7 @@ services:
     command: ./outdial-manager
 
   pipecat-manager:
-    image: voipbin/bin-pipecat-manager@sha256:906e1a1fbfe6937bb4eb57a047a9b17e0db91636210fa549059f4a8c08f6d27d
+    image: voipbin/bin-pipecat-manager@sha256:c9a20709d6b0864299acacd3f0e63cb96145df2326fae15f42a3765f8a5e0d8c
     logging: *default-logging
     healthcheck:
       # python image (Debian trixie) ships NEITHER wget nor curl - use python3.
@@ -1273,7 +1281,7 @@ services:
   # SIDECAR_PAIRS, which enforces this pairing automatically). Never restart
   # pipecat-manager in isolation.
   pipecat-script-runner:
-    image: voipbin/bin-pipecat-manager@sha256:906e1a1fbfe6937bb4eb57a047a9b17e0db91636210fa549059f4a8c08f6d27d
+    image: voipbin/bin-pipecat-manager@sha256:c9a20709d6b0864299acacd3f0e63cb96145df2326fae15f42a3765f8a5e0d8c
     logging: *default-logging
     restart: always
     network_mode: "service:pipecat-manager"
@@ -1309,7 +1317,7 @@ services:
   # HTTP side. Run its CLI with
   # `docker compose exec poppy-manager /app/bin/poppy-control`.
   poppy-manager:
-    image: voipbin/bin-poppy-manager@sha256:f18acd34e5768c7edf5e1e8c7c5a99b7cedc7144062b83d3351e5bf64cee54c0
+    image: voipbin/bin-poppy-manager@sha256:9f51cc9205bb8fbfd4250a0eb1626b70e9145561f1bd59da06a56c5e92db1268
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1346,7 +1354,7 @@ services:
   # "FCM is not configured" (it still starts and reports every notification as
   # not configured). The file is mounted read-only at the path the service reads.
   push-manager:
-    image: voipbin/bin-push-manager@sha256:1a04438c2c34678bf21e2df57b5102cf9c2b2cc4dc8b119011434a102294a201
+    image: voipbin/bin-push-manager@sha256:6f481db06d27a1d6fcf94e0950dfc149d1dd66da90ead2ef9827f0ad5b186647
     logging: *default-logging
     restart: always
     depends_on:
@@ -1365,7 +1373,7 @@ services:
     command: ./push-manager
 
   queue-manager:
-    image: voipbin/bin-queue-manager@sha256:b8ffec2afa8ce2e28889c49f4beb7ddda4d752790da36fbc50f6ea81de476059
+    image: voipbin/bin-queue-manager@sha256:1120fd6a03b14cf9ed0737bbc00cf9744296885547b41a19bbd32c597aa367ef
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1393,7 +1401,7 @@ services:
     command: ./queue-manager
 
   rag-manager:
-    image: voipbin/bin-rag-manager@sha256:bab07f76308fc0e0651fb58d23150a317b804b675353499a4d14695b52c3fbff
+    image: voipbin/bin-rag-manager@sha256:043acd14015dff3a1298b1a36696facda1a03523afadba4fddf8124661f067b9
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1436,7 +1444,7 @@ services:
     command: ./rag-manager
 
   registrar-manager:
-    image: voipbin/bin-registrar-manager@sha256:a856a9cced358114ca4a37521628c6754317cfc3c5fde5f7e50d52f55218e15e
+    image: voipbin/bin-registrar-manager@sha256:c945554901a827bd61ffc7252dcb2b2d917a438c2d63c69006b147a566a95f09
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1468,7 +1476,7 @@ services:
     command: ./registrar-manager
 
   route-manager:
-    image: voipbin/bin-route-manager@sha256:aa3bdf23570346b424a0245ba0a0557e7bc099dda49380e8bffd34ae0fada106
+    image: voipbin/bin-route-manager@sha256:d70f4df98aec207c5f83ded16186d020d4a1a74d792c7e389f7726c8c5cb68e6
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1499,7 +1507,7 @@ services:
     command: ./route-manager
 
   schedule-manager:
-    image: voipbin/bin-schedule-manager@sha256:7f3548dce6f3549b75d6e1f226fadf4dde6c2240c479cbb5a89aaafb0ae4d321
+    image: voipbin/bin-schedule-manager@sha256:72678ee7eeb27d85aa2d8fcd617caa4b6349b0d73e91d3ff30c6fb91d4a0c8de
     logging: *default-logging
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1542,7 +1550,7 @@ services:
   # (voip-asterisk-call-docker-) that this stack does not use.
 
   storage-manager:
-    image: voipbin/bin-storage-manager@sha256:eac2611fced8e9a2986e05e7b3ae752cbce4622db8ce75f5a6ed6d2c7da19da1
+    image: voipbin/bin-storage-manager@sha256:8cd9354b564e8f2767df71cdaf2ef8a254cc4f7b9eb2aa665e878eb9669c0c6b
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1584,7 +1592,7 @@ services:
     command: ./storage-manager
 
   tag-manager:
-    image: voipbin/bin-tag-manager@sha256:26cb5e1e74b38acac245f12f67b74f40a798c9d392a35b41fb90adf2fdfa064f
+    image: voipbin/bin-tag-manager@sha256:9ff67bf37e97686af6fb54b5834c661e8fca0f605c4ca8e0dfd0ab441be22bc9
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1612,7 +1620,7 @@ services:
     command: ./tag-manager
 
   talk-manager:
-    image: voipbin/bin-talk-manager@sha256:1bac581223503a11344786e602d8f44b4702d5475e372d353d58155b48a39b5c
+    image: voipbin/bin-talk-manager@sha256:a6bd71217671a69cbeff2c0b5f74a08c2137ba3592c4668b7b443719c8df64f4
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1640,7 +1648,7 @@ services:
     command: ./talk-manager
 
   timeline-manager:
-    image: voipbin/bin-timeline-manager@sha256:000799d54aacdcd9c677cf811c26bf57b0bef8e192f1a94ede71332ab5e4cb8b
+    image: voipbin/bin-timeline-manager@sha256:4031d9c92b0be5211bca93b30af4d73802f04f07e63f3f9ce40e8f207e7baff0
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1679,7 +1687,7 @@ services:
     command: ./timeline-manager
 
   transcribe-manager:
-    image: voipbin/bin-transcribe-manager@sha256:32b0576a1c1a47e85c51c2d5972e90de20c74f3a2c95a42bfb547da8f39f9e82
+    image: voipbin/bin-transcribe-manager@sha256:69e1813efa312053149a3bf0995ec2d9937e063a084ae3e4c616ee2051e92acc
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1744,7 +1752,7 @@ services:
       - MOONSHINE_ORT_SINGLE_THREAD=1
 
   transfer-manager:
-    image: voipbin/bin-transfer-manager@sha256:94d6372aa935ab1fa84fc4be1ddd3e859f8373e12490f1ef3662ccf08d95d90f
+    image: voipbin/bin-transfer-manager@sha256:26fdcf3e5a761813325e0a4a88014e0ad1ada2d8bd97ef31b9c64a1d6d57283c
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1772,7 +1780,7 @@ services:
     command: ./transfer-manager
 
   tts-manager:
-    image: voipbin/bin-tts-manager@sha256:0a0fea50a4b465c76d10ca7712f49232ab0fa1bb1565e566186d45e68044bd36
+    image: voipbin/bin-tts-manager@sha256:4535e081382ce7eb909563be212fa5333507186a0367148026a4ba33d20c2db5
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1880,7 +1888,7 @@ services:
   # Its widgets carry a direct_hash column; the table is created by its own
   # migrations, not by another service's container.
   webchat-manager:
-    image: voipbin/bin-webchat-manager@sha256:44ef129e7efb31ceef5100da28ccc74f3aaf85f3ebdc12b8fac8f2981fd3b662
+    image: voipbin/bin-webchat-manager@sha256:34496be4d18da87e404d350be9c82f6ea355c0c977229a795459741354ca514a
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1907,7 +1915,7 @@ services:
     command: ./webchat-manager
 
   webhook-manager:
-    image: voipbin/bin-webhook-manager@sha256:85dc89f352035b4bdfa87b49d4b4b8ff888375795692e775df2a23a6c3364748
+    image: voipbin/bin-webhook-manager@sha256:ed6b626c9da11dfd320886c8908cc487de68359aeb5e81a1cdc2ec3f02fd090d
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1953,7 +1961,7 @@ services:
   # delete certs/ and re-run init.sh for this: it writes a new .env with new secrets.
 
   square-admin:
-    image: voipbin/square-admin@sha256:8ee74765234b2edc5b403c8e4bfbe32922a3236cb202fd9993eb64e95d4e8ed2
+    image: voipbin/square-admin@sha256:1cd5219d7f48a3fbbd65376112e3478d6d33d570bfbd7308686863a5906cc7fd
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]
@@ -2006,7 +2014,7 @@ services:
       - REACT_APP_CONFERENCE_DOMAIN=${CONFERENCE_DOMAIN:-conference.voipbin.test}
 
   square-talk:
-    image: voipbin/square-talk@sha256:ef45a305e21961e06806867100591a2062f1f6251eea7b25bbc09c5a30575de9
+    image: voipbin/square-talk@sha256:b6049980bc3f7c4414fae6a47e4535f88087f44a003425686217925493cd4885
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/"]

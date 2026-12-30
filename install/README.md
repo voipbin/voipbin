@@ -910,16 +910,16 @@ The seed does not run `prepare-customer`; see [Connecting a PSTN Carrier](#conne
 
 ### Poppy (personal agent sign-in)
 
-A Poppy lets the personal AI agents of your customers reach your company over the [Personal Agent Protocol](https://personalagentprotocol.org/). You create it in the Admin Console (or with `POST /v1.0/poppies`), and with sign-in turned on an agent can act for a customer who proved a mobile number with a code sent by text message.
+A Poppy lets the personal AI agents of your customers reach your company over the [Personal Agent Protocol](https://personalagentprotocol.org/). You create it in the Admin Console (or with `POST /v1.0/poppies`), and with sign-in turned on an agent can act for a customer who proved a mobile number with a code sent by text message, or an email address with a code sent by email. Each method has its own switch. Sign-in emails are sent through your email provider ([Provider keys](#provider-keys)) from a fixed voipbin.net sender address (with Mailgun, also through the fixed sending domain `mailgun.voipbin.net`). Your own provider account does not own these domains, so expect it to refuse the message. Delivery has not been verified on a self-hosted install, so test email sign-in before you offer it.
 
 #### Public address
 
 A Poppy needs the public API address to be `https://` with a host name on port **443**, without a path. **A default install serves the API on `:8443`, so it cannot offer Poppy.** On such an address turning sign-in on still succeeds, but generating the documents is refused with `409` (`POPPY_ISSUER_UNAVAILABLE`), and nothing is served to personal agents. On such an address poppy-manager also logs one error line when it starts (`The public address of Poppy can not carry issuers, no Poppy is served`); if you do not use Poppy you can ignore it. There are two ways to get port 443:
 
 - On a **new** install, choose the built-in [web reverse proxy](#web-reverse-proxy-port-less-urls) (external mode with your own certificate). Do not run `init.sh` again on an existing install to get it: that replaces the database passwords, and a Komodo install refuses. Use your own proxy there.
-- Put your own proxy with a trusted certificate in front of the API and set `API_PUBLIC_BASE_URL=https://<your API host>` (in `.env`; on a Komodo install in the Variable `VOIPBIN__API_PUBLIC_BASE_URL`), then run `sudo ./voipbin start` (an install made before `poppy-manager` first finishes [that upgrade](#poppy-manager-existing-installs), do not just add the service and start). The proxy has to connect to api-manager from a private address and send `X-Forwarded-For`; otherwise all visitors share one limit for sign-in text messages. On a host install a later `init.sh` run derives the address from the domain again and overwrites your value.
+- Put your own proxy with a trusted certificate in front of the API and set `API_PUBLIC_BASE_URL=https://<your API host>` (in `.env`; on a Komodo install in the Variable `VOIPBIN__API_PUBLIC_BASE_URL`), then run `sudo ./voipbin start` (an install made before `poppy-manager` first finishes [that upgrade](#poppy-manager-existing-installs), do not just add the service and start). The proxy has to connect to api-manager from a private address and send `X-Forwarded-For`; otherwise all visitors share one limit for sign-in codes (text message and email). On a host install a later `init.sh` run derives the address from the domain again and overwrites your value.
 
-The issuer of every Poppy is `<public API address>/poppies/<Poppy id>`. A domain serves the two documents of a Poppy either as uploaded copies or through a proxy in its web server that fetches them from your API. The proxy verifies the certificate of your API, so it needs a publicly trusted one. Copy the proxy settings from the Admin console of your install (the Publish section of the Poppy, tab "Proxy with nginx"); the example in the public API documentation names the hosted VoIPBin host, which you have to replace with your own API host. If you change the public API address or the domain of your install after publishing: for uploaded copies, download the documents and upload them again; for a proxied domain, copy the proxy settings from the Admin console again, replace the old ones in your web server and reload it (nginx looks the name up only when it starts or reloads). After a full reset you create the Poppy again and it has a new id, so changing only the API host is not enough. Agents that signed in before may have to sign in again. Behind any reverse proxy, including the built-in one, the request rate limits of the public Poppy routes are counted by the proxy's address and so are shared by all visitors; `X-Forwarded-For` only separates visitors for the sign-in text message limit. Each sign-in code is a text message that your carrier charges for.
+The issuer of every Poppy is `<public API address>/poppies/<Poppy id>`. A domain serves the two documents of a Poppy either as uploaded copies or through a proxy in its web server that fetches them from your API. The proxy verifies the certificate of your API, so it needs a publicly trusted one. Copy the proxy settings from the Admin console of your install (the Publish section of the Poppy, tab "Proxy with nginx"); the example in the public API documentation names the hosted VoIPBin host, which you have to replace with your own API host. If you change the public API address or the domain of your install after publishing: for uploaded copies, download the documents and upload them again; for a proxied domain, copy the proxy settings from the Admin console again, replace the old ones in your web server and reload it (nginx looks the name up only when it starts or reloads). After a full reset you create the Poppy again and it has a new id, so changing only the API host is not enough. Agents that signed in before may have to sign in again. Behind any reverse proxy, including the built-in one, the request rate limits of the public Poppy routes are counted by the proxy's address and so are shared by all visitors; `X-Forwarded-For` only separates visitors for the sign-in code limit (text message and email). Each sign-in code sent by text message is a message that your carrier charges for.
 
 #### Signing key encryption
 
@@ -2212,7 +2212,7 @@ The services read their provider keys from their container environment. You ente
 | `XAI_API_KEY`, `DEEPGRAM_API_KEY`, `CARTESIA_API_KEY`, `OPENROUTER_API_KEY` | pipecat-script-runner | xAI, Deepgram, Cartesia, OpenRouter |
 | `ELEVENLABS_API_KEY` | tts-manager, pipecat-script-runner | ElevenLabs |
 | `AWS_ACCESS_KEY`, `AWS_SECRET_KEY` | transcribe-manager, tts-manager | AWS Transcribe and Polly (both keys of the pair are needed; with only one set the pair is refused) |
-| `GOOGLE_APPLICATION_CREDENTIALS` | api-manager, rag-manager, storage-manager, transcribe-manager, tts-manager, pipecat-script-runner | Path of a GCP service account JSON file: Google Cloud Speech-to-Text and Text-to-Speech, file storage, RAG. `tts-manager` and `transcribe-manager` need it (below). `init.sh` writes a placeholder, see [Known Limitations](#known-limitations) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | api-manager, rag-manager, storage-manager, transcribe-manager, tts-manager, pipecat-script-runner, asterisk-call-proxy, asterisk-conference-proxy | Path of a GCP service account JSON file: Google Cloud Speech-to-Text and Text-to-Speech, file storage, call and conference recording upload, RAG. `tts-manager` and `transcribe-manager` need it (below). `init.sh` writes a placeholder, see [Known Limitations](#known-limitations) |
 | `LOCAL_LLM_ENDPOINTS`, `LOCAL_LLM_MODELS` | pipecat-script-runner (endpoints); ai-manager and pipecat-manager (models) | Self-hosted OpenAI-compatible LLM servers (below) |
 | `LOCAL_STT_ENDPOINT`, `LOCAL_TTS_ENDPOINT` | transcribe-manager, tts-manager | Local speech sidecars (below) |
 | `GITHUB_MCP_OAUTH_CLIENT_ID` and `_CLIENT_SECRET`, and the same pairs for `LINEAR_`, `ASANA_`, `HUBSPOT_` | ai-manager | MCP OAuth apps you registered at each vendor; empty disables the vendor |
@@ -2229,6 +2229,34 @@ The services read their provider keys from their container environment. You ente
 - `transcribe-manager` starts, but transcription does not work: it stops when transcripts are saved or read.
 
 AWS keys, an ElevenLabs key or the local speech sidecars do not replace the file. With the file in place, AWS Polly can take over when Google synthesis fails for batch speech such as `talk`, and AWS Transcribe or local speech recognition can be used for live transcription. Transcription of recordings uses Google only. The voice AI does not go through these two services, so its own speech-to-text and text-to-speech need the key file only when you choose Google for them.
+
+#### Call recordings and file storage
+
+Recordings are kept in Google Cloud Storage. Without a real key file and bucket, calls work but a recording is not uploaded.
+
+| What you set | What works |
+|---|---|
+| `GOOGLE_APPLICATION_CREDENTIALS` (real key file) and `GCP_BUCKET_NAME_MEDIA` (your bucket; the default is a placeholder, so uploads fail until you change it) | Recording upload, the recording's file entry, playback in the Admin console, transcription of recordings (also enable the Speech-to-Text API), and the flow that runs when a recording ends (`on_end_flow_id`) |
+| The above and `GCP_BUCKET_NAME_TMP` | ZIP download of recordings, and every file upload (including received MMS media) |
+
+The service account of the key needs permission to read, write and delete objects in both buckets.
+
+**Where to set them.** On an install made with the scripts, set all three in `.env`. On a Komodo install, edit the Variables `VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS` and `VOIPBIN__GCP_BUCKET_NAME_MEDIA`. For `GCP_BUCKET_NAME_TMP`, edit the Variable `VOIPBIN__GCP_BUCKET_NAME_TMP` if it exists, and `.env` if it does not (an empty value is not moved to a Komodo Variable). If you have to rebuild the Komodo database, move the values you added to `.env` into `.env.komodo` first (see [Komodo](#komodo-deployment-control-plane)). Then run `sudo ./voipbin start`.
+
+**Check the key file before you apply it**: `test -f <path of the key file> && echo ok` has to print `ok`. If the path does not exist, Docker creates a directory there. The asterisk proxies then start and only the uploads fail, but api-manager, storage-manager, rag-manager and tts-manager do not start, so the whole API is down. If that happened, remove the containers that use the key, remove the empty directory, put the key file in place and start again (calls are dropped):
+
+```bash
+export COMPOSE_ENV_FILES=.env,.env.komodo   # Komodo installs only
+docker compose rm -sf api-manager storage-manager rag-manager tts-manager transcribe-manager pipecat-script-runner \
+  asterisk-call asterisk-call-proxy asterisk-conference asterisk-conference-proxy
+sudo rmdir <path of the key file>
+# copy the key file to that path, then:
+sudo ./voipbin start
+```
+
+`start` alone is not enough, because it does not recreate a container whose settings did not change. Changing the key path or the recording bucket recreates the proxies and these services, so do it while there are no calls.
+
+**When an upload fails.** A recording that was not uploaded stays in the recording volume (`asterisk-call-recording` or `asterisk-conf-recording`) and is not uploaded again on its own. A call recording has two files, one per direction, uploaded one after the other, so one can be in the bucket while the other stays in the volume; a conference recording has one file. `call-manager` waits 30 seconds for the uploads of one recording together. When that is not enough, the files can still arrive in the bucket under `recording/` later, but the recording gets no file entry, cannot be played, and `on_end_flow_id` does not run. A one-hour call is about 115 MB for both directions, which needs about 31 Mbit/s of upload speed. The proxy log may mention `GOOGLE_APPLICATION_CREDENTIALS_JSON`; this install uses the file variable `GOOGLE_APPLICATION_CREDENTIALS` instead.
 
 `MCP_SECRET_ENCRYPTION_KEYS` and `ENGINE_BASE_KEY_ENCRYPTION_KEYS` are not provider keys: they encrypt the MCP server secrets and the keys customers store for their own LLM endpoints inside ai-manager. `init.sh` generates them and keeps the values already in `.env`. A Komodo install holds them as the Variables `VOIPBIN__MCP_SECRET_ENCRYPTION_KEYS` and `VOIPBIN__ENGINE_BASE_KEY_ENCRYPTION_KEYS` (copied to `.env.komodo`) and not in `.env`: change them there. A malformed value stops ai-manager from starting; an empty one lets it start with a warning, but those secrets then cannot be saved. A lost key cannot be recovered. The format is `<version>:<base64 of 32 random bytes>`, comma separated for several versions. To create one by hand: `printf '1:%s\n' "$(openssl rand -base64 32)"`. To rotate, add an entry with a higher version to the list (`1:<key1>,2:<key2>`): new data is encrypted with the highest version, and the older versions stay in the list so that what was stored under them can still be read. `POPPY_ENCRYPTION_KEYS` of poppy-manager has the same format and is described in [Poppy](#poppy-personal-agent-sign-in).
 
@@ -2534,7 +2562,7 @@ All managers connect to RabbitMQ, and all but `rag-manager` to MySQL. All but `h
 
 #### Google Cloud placeholders
 
-`GOOGLE_APPLICATION_CREDENTIALS` (see [Provider keys](#provider-keys)), `GCP_PROJECT_ID`, and `GCP_BUCKET_NAME_MEDIA` (rag-manager, storage-manager) hold non-empty placeholders so that services such as rag-manager pass their configuration check. `GCP_BUCKET_NAME_TMP` (api-manager, storage-manager) is empty by default. File uploads, received MMS media and ZIP downloads (recordings) are written to this bucket first and fail while it is empty. Set it to a bucket of your project in `.env`, also on a Komodo install (an empty value is not moved to a Komodo Variable), and run `sudo ./voipbin start`. The placeholder key file is not enough for `tts-manager` or `transcribe-manager`, and real values are needed for file storage, RAG, text-to-speech and transcription (see [Known Limitations](#known-limitations)).
+`GOOGLE_APPLICATION_CREDENTIALS` (see [Provider keys](#provider-keys)), `GCP_PROJECT_ID`, and `GCP_BUCKET_NAME_MEDIA` (rag-manager, storage-manager) hold non-empty placeholders so that services such as rag-manager pass their configuration check. `GCP_BUCKET_NAME_TMP` (api-manager, storage-manager) is empty by default. File uploads, received MMS media and ZIP downloads (recordings) are written to this bucket first and fail while it is empty. Set it to a bucket of your project and run `sudo ./voipbin start`; [Call recordings and file storage](#call-recordings-and-file-storage) says where to set it. Recording upload also needs `GCP_BUCKET_NAME_MEDIA` and the key file. The placeholder key file is not enough for `tts-manager` or `transcribe-manager`, and real values are needed for file storage, RAG, text-to-speech and transcription (see [Known Limitations](#known-limitations)).
 
 #### Multi-host overrides (only when the state layer runs on its own host)
 
@@ -2558,12 +2586,16 @@ All managers connect to RabbitMQ, and all but `rag-manager` to MySQL. All but `h
   `GOOGLE_APPLICATION_CREDENTIALS` at a key file from your Google Cloud project;
   [Provider keys](#provider-keys) says where to set it. Keys of other speech
   providers and the local speech sidecars do not replace it.
+- **Call and conference recordings need a real key file and bucket.** The
+  placeholders do not upload anything. Uploads that fail are not retried, and
+  an upload that takes more than 30 seconds leaves the recording without a file
+  entry. See [Call recordings and file storage](#call-recordings-and-file-storage).
 - **`rag-manager` starts with placeholder GCP values.** RAG ingestion and query
   need a real GCP project and service-account key: replace `GCP_PROJECT_ID`,
   `GCP_BUCKET_NAME_MEDIA` and `GOOGLE_APPLICATION_CREDENTIALS`
   (in `.env`, or in the `VOIPBIN__` Variables of the same names on a Komodo
   install). Documents added as uploaded files also need `GCP_BUCKET_NAME_TMP`
-  (empty by default, set it in `.env`). Text is embedded with `gemini-embedding-001` on Vertex AI in
+  (empty by default, see [Call recordings and file storage](#call-recordings-and-file-storage) for where to set it). Text is embedded with `gemini-embedding-001` on Vertex AI in
   `us-east4`; for another location add `- GOOGLE_EMBEDDING_LOCATION=<location>`
   to the `environment` list of `rag-manager` in `docker-compose.yml` and run
   `sudo ./voipbin start` (not every location serves the model).
