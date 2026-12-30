@@ -2122,8 +2122,8 @@ schema_gate_all_missing_keys() {
 # =============================================================================
 
 # Log line tts-manager exits with when no TTS provider credentials are set
-# (the default install has none). It then restarts until credentials are
-# added to .env: an optional feature that is not configured, not a fault.
+# (the default install has none). It then restarts until a Google key file is
+# set (.env, or the Variable on a Komodo install): an optional feature that is not configured, not a fault.
 TTS_CREDENTIALS_MISSING_LOG="Check TTS provider credentials"
 
 # container_issue_kind <container-name> <docker-compose-ps-Status>

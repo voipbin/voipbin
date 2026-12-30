@@ -188,7 +188,7 @@ auth. `init.sh` now generates a dedicated least-privilege user (`asterisk_rt`
 by default, `SELECT/INSERT/UPDATE/DELETE` on `asterisk.*` only) and writes
 it to `.env`. `docker-compose.yml` falls back to `root`/`MYSQL_ROOT_PASSWORD`
 when these two vars are absent, so installs created before VOIP-1328 keep
-the same fallback behavior until `.env` is regenerated - which, per the
+the same fallback behavior until both variables are in `.env` - which, per the
 VOIP-1332 note below, is itself broken by the same 49-char truncation
 (`MYSQL_ROOT_PASSWORD` is also a 64-char `generate_random_key()` value).
 There is no automatic self-heal for this fallback path specifically:
@@ -267,7 +267,8 @@ the exact recovery command for every failure (see "Install doctor" below).
 the VoIP network interfaces (both modes: internal veth pairs, VOIP-1331,
 plus secondary external addresses on the host's network interface; pinned
 hosting-provider IPs are left to the operator). It is idempotent;
-each step probes current state and logs a skip.
+each step probes current state and logs a skip; the CA trust step and, with `WEB_REVERSE_PROXY=true`, the
+Caddyfile step run every time.
 
 ### Result-line grammar
 
@@ -324,12 +325,19 @@ switch on an existing `.env`. Escape hatches: full reset
 from internal to external mode; always combine `--volumes` and `--purge`. This also
 removes the live `docker-compose.yml`/`versions.lock`, re-copied fresh from
 `docker-compose.yml.dist`/`versions.lock.dist` on the next `init.sh` run) or
-`init.sh --force-reinit` (rewrites `.env`/certs/Corefile, never the database
+`init.sh --force-reinit` (rewrites `.env`; in internal mode also the Corefile and any missing
+certificates; in external mode it installs the `--cert`/`--key` certificate
+over the existing files; never the database
 and never `docker-compose.yml`/`versions.lock` — see "docker-compose.yml.dist
 vs docker-compose.yml"/"versions.lock.dist vs versions.lock" above — and
 prints the live-state follow-up: recreate extensions via the
 API and recreate `registrar-manager`, `api-manager`, `hook-manager`,
-`customer-manager`, `square-*`). `--force-reinit` without an explicit
+`customer-manager`, `square-*`; with `WEB_REVERSE_PROXY=true` also run
+`setup-host.sh`, which writes the new Caddyfile, and restart `web-proxy`). Copy `.env` to a safe place before
+`--force-reinit`: it writes new MySQL, RabbitMQ and PostgreSQL passwords and
+keeps no copy, and the existing volumes need the old ones. Put the old
+`MYSQL_ROOT_PASSWORD`, `RABBITMQ_DEFAULT_PASS` and `POSTGRES_PASSWORD` into the
+new `.env` before you start the services. `--force-reinit` without an explicit
 `--mode` is refused when it would silently target a different mode or
 domain than the existing install. An internal-to-external `--force-reinit`
 first requires a clean host (stack down under the old `.env`, then
@@ -342,7 +350,8 @@ nothing and exits `1`.
 ### External-mode DNS records (operator runbook)
 
 Mirrored from README.md "External Mode (Real Domain)". `<d>` is the base
-domain; `voipbin dns` prints this table with actual values substituted:
+domain; `voipbin dns` prints this table with actual values substituted, without the
+`*.trunk` record:
 
 | Record | Type | Target | Purpose |
 |---|---|---|---|
@@ -352,6 +361,7 @@ domain; `voipbin dns` prints this table with actual values substituted:
 | `sip-service.<d>`, `conference.<d>`, `trunk.<d>`, `pstn.<d>` | A | Kamailio external IP | SIP surfaces |
 | `reg.<d>` | A | Kamailio external IP | Apex reg name, **not** covered by the wildcard below |
 | `*.reg.<d>` | A | Kamailio external IP | Per-customer SIP realm resolution and Talk WSS (:443) |
+| `*.trunk.<d>` | A | Kamailio external IP | Address of each SIP trunk (`<domain_name>.trunk.<d>`), **not** covered by `trunk.<d>` |
 
 Host IP and Kamailio IP are two distinct addresses on the same subnet;
 external mode targets directly-routable hosts (single-public-IP NAT
@@ -526,7 +536,7 @@ Application / SIP Client
 CoreDNS (Docker container,    original upstream DNS
 port 53)                      (e.g. router/ISP resolver)
     ↓
-*.voipbin.test → host IP (from Corefile)
+api, admin, meet, talk → host IP; other *.voipbin.test names → Kamailio IP (from Corefile)
 other queries  → 8.8.8.8 (forwarded)
 ```
 `/etc/resolv.conf` is not a bare `nameserver 127.0.0.1` — a downed/
@@ -552,7 +562,7 @@ macOS resolver
     ↓ routes .voipbin.test queries (config: /etc/resolver/voipbin.test)
 CoreDNS (Docker container, port 53)
     ↓ wildcard response
-Returns host IP (from config/coredns/Corefile)
+Returns the host IP for web names, the Kamailio IP for all others (from config/coredns/Corefile)
 ```
 
 ### Key Files
@@ -590,8 +600,11 @@ cat /etc/resolv.conf.voipbin-upstreams
 # macOS: Check config
 cat /etc/resolver/voipbin.test
 
-# Re-run DNS setup
+# Configure DNS forwarding again (does not write the Corefile)
 sudo ./scripts/setup-dns.sh
+
+# Rewrite the Corefile and restart CoreDNS
+sudo ./scripts/setup-dns.sh --regenerate
 ```
 
 ### Configuring SIP Devices on Your Network
@@ -604,7 +617,7 @@ SIP phones and softphones on your LAN can use the sandbox's DNS server to resolv
    - DNS Server: `192.168.45.152` (your host IP)
 
 3. **Configure SIP registration:**
-   - SIP Server: `sip.voipbin.test` or `{customer_id}.reg.voipbin.test`
+   - SIP domain: `{customer_id}.reg.voipbin.test` (`sip.voipbin.test` can be the outbound proxy)
    - The device will resolve this to Kamailio's IP automatically
 
 This works because CoreDNS listens on the host's LAN IP, not just localhost.
@@ -706,9 +719,9 @@ internal IP hop.
 | meet.voipbin.test | HOST_EXTERNAL_IP | Meet (published host port 3004 → square-meet) |
 | talk.voipbin.test | HOST_EXTERNAL_IP | Talk (published host port 3005 → square-talk) |
 | sip.voipbin.test | KAMAILIO_EXTERNAL_IP | SIP proxy |
-
 | pstn.voipbin.test | KAMAILIO_EXTERNAL_IP | PSTN gateway |
 | trunk.voipbin.test | KAMAILIO_EXTERNAL_IP | SIP trunking |
+| *.trunk.voipbin.test | KAMAILIO_EXTERNAL_IP | Address of each SIP trunk (`<domain_name>.trunk.voipbin.test`) |
 | *.reg.voipbin.test | KAMAILIO_EXTERNAL_IP | SIP registration |
 
 **External IP Architecture:**
@@ -869,7 +882,7 @@ The sandbox automatically detects when your host IP changes (e.g., after reboot,
 **What gets updated automatically:**
 - `HOST_EXTERNAL_IP`, `KAMAILIO_EXTERNAL_IP` and `RTPENGINE_EXTERNAL_IP` (in `.env`, or after a guided install in the Komodo Variables and `.env.komodo`; the last two stay as they are when `EXTERNAL_IP_PINNED=true`)
 - CoreDNS Corefile with new IP addresses
-- SSL certificates with new IP in SAN (Subject Alternative Name)
+- The API certificate with the new IP in SAN (Subject Alternative Name), not with `TLS_MODE=byo`
 - Base64-encoded certificates in the same place (`API_SSL_CERT_BASE64`, etc.)
 - api-manager container is recreated (not just restarted) to pick up new certificates
 
@@ -884,11 +897,18 @@ The sandbox automatically detects when your host IP changes (e.g., after reboot,
 ip route get 8.8.8.8 | grep -oP 'src \K\S+'              # Current IP
 sudo grep -hs '^HOST_EXTERNAL_IP=' .env .env.komodo      # Configured IP
 
-# Regenerate the DNS configuration, and the addresses and certificates if the IP changed
-sudo ./scripts/setup-dns.sh --regenerate
+# After a host IP change (also when `start` already detected it): update the
+# addresses and the DNS configuration, and the certificate if the new IP was not
+# applied yet, add the new addresses to the host, then recreate the containers
+sudo CAROOT="$(mkcert -CAROOT)" ./voipbin network setup
+sudo ./voipbin start
+
+# Rewrite the Corefile and restart CoreDNS. If the IP changed, this also updates the
+# addresses and the certificate, but does not add the addresses to the host
+sudo CAROOT="$(mkcert -CAROOT)" ./voipbin dns regenerate
 ```
 
-**Note:** If you see `ERR_CERT_AUTHORITY_INVALID` after IP change, the certificate was regenerated correctly but your browser may need a hard refresh (Ctrl+Shift+R) or you may need to use a non-incognito window (incognito doesn't trust user-installed CAs).
+**Note:** `CAROOT` makes mkcert sign with your own CA. With plain `sudo` it uses the CA of root, which your browser does not trust, and the browser shows `ERR_CERT_AUTHORITY_INVALID`. The commands need mkcert: without it they stop after the new addresses are saved, the certificate keeps the old IP, and running them again does not create it. To create the certificates again in both cases, install mkcert (`sudo ./scripts/setup-host.sh`), run `sudo rm certs/api/cert.pem`, `sudo ./voipbin network setup` (adds the new addresses to the host), `sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start` and `sudo ./voipbin restart kamailio`. Your own certificate (`TLS_MODE=byo`) is never replaced: do not delete it, renew it with `install-certs.sh`.
 
 ## Architecture
 
@@ -955,7 +975,8 @@ Key services:
   service-account key** — embedding calls fail at Vertex AI / GCS until you
   replace `GCP_PROJECT_ID` / `GCP_BUCKET_NAME_MEDIA` and
   `GOOGLE_APPLICATION_CREDENTIALS` in `.env` (in the `VOIPBIN__` Komodo
-  Variables on a Komodo install)
+  Variables on a Komodo install). Uploaded files also need `GCP_BUCKET_NAME_TMP`
+  (empty by default, set it in `.env` on both kinds of install)
 - `timeline-manager` - Call timeline analytics, backed by the local `clickhouse`
   service
 - `schedule-manager` - Platform-internal cron (VOIP-1281): number renewal,
@@ -1038,7 +1059,7 @@ When using self-signed certificates, browsers block API requests from the Admin 
 To avoid the manual certificate acceptance step, use `mkcert` (internal mode; bring-your-own certificates are managed with `install-certs.sh`):
 
 ```bash
-# Install mkcert and trust its CA for your user (internal mode, skips what is done)
+# Install mkcert and trust its CA for your user (internal mode, safe to repeat)
 sudo ./scripts/setup-host.sh
 
 # Replace self-signed certificates with mkcert ones (start.sh does this by itself)

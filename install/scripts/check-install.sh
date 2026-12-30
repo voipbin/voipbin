@@ -8,7 +8,7 @@
 # Output contract: one "CHECK <name>: pass|fail|skip <detail>" line per check,
 # then a final machine-parseable line:
 #   VOIPBIN_CHECK: status=pass|fail passed=N failed=M mode=<internal|external>
-# Exit 0 only when every check passes (skips do not fail the run).
+# Exit 0 only when no check fails (skips do not fail the run).
 #
 # Deliberately NO `set -e`: individual probes are expected to fail on a broken
 # install, and the script's job is to keep going and report all of them.
@@ -300,9 +300,10 @@ check_realm() {
 }
 
 # Scheduler present and firing (VOIP-1281): schedule-manager is running, and
-# its seeded platform schedules (number-renew, execution-retention,
+# three of its seeded platform schedules (number-renew, execution-retention,
 # database-backup) are enabled — proof the DB seed migration applied and the
-# dispatch loop has something to fire. Does not assert a recent tm_last_run:
+# dispatch loop has something to fire. database-backup is seeded disabled and
+# start.sh enables it. Does not assert a recent tm_last_run:
 # right after a fresh install none of the daily/nightly jobs have had a slot
 # yet, so that would false-fail a healthy install.
 check_scheduler() {
@@ -338,7 +339,8 @@ check_scheduler() {
 
 # resolv.conf state matches the mode.
 # internal: must point at CoreDNS (127.0.0.1).
-# external: must be untouched — no 127.0.0.1 hijack and no .voipbin-backup.
+# external: must be untouched — no 127.0.0.1 hijack, no .voipbin-backup and no
+#   .voipbin-upstreams.
 check_resolv_conf() {
     local hijacked="false" backup_exists="false" upstreams_exists="false" fallback_count=0
     grep -qE "^[[:space:]]*nameserver[[:space:]]+127\.0\.0\.1" "$RESOLV_CONF" 2>/dev/null && hijacked="true"

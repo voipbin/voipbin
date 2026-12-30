@@ -636,7 +636,7 @@ teardown() {
 
     [[ "$status" -eq 1 ]]
     [[ "$output" == *'Refusing to switch mode/domain'* ]]
-    [[ "$output" == *'clean.sh --volumes --purge'* ]]
+    [[ "$output" == *'sudo ./voipbin clean --volumes --purge --network'* ]]
     [[ "$output" == *'--force-reinit'* ]]
     [[ "$output" == *'VOIPBIN_INIT: status=error'* ]]
 }
@@ -824,7 +824,7 @@ teardown() {
     run check_existing_env_compat
 
     [[ "$status" -eq 0 ]]
-    [[ "$output" == *'--force-reinit: rewriting .env/certs/Corefile'* ]]
+    [[ "$output" == *'--force-reinit: rewriting .env (internal mode'* ]]
 }
 
 @test "check_existing_env_compat refuses --force-reinit on a pinned install without re-passing --kamailio-ip" {
@@ -869,7 +869,7 @@ teardown() {
     run check_existing_env_compat
 
     [[ "$status" -eq 0 ]]
-    [[ "$output" == *'--force-reinit: rewriting .env/certs/Corefile'* ]]
+    [[ "$output" == *'--force-reinit: rewriting .env (internal mode'* ]]
 }
 
 @test "check_existing_env_compat with --force-reinit proceeds on a non-pinned existing install (no EXTERNAL_IP_PINNED guard triggered)" {
@@ -906,7 +906,7 @@ teardown() {
 
     [[ "$status" -eq 0 ]]
     [[ "$output" != *'--force-reinit requires explicit --mode'* ]]
-    [[ "$output" == *'--force-reinit: rewriting .env/certs/Corefile'* ]]
+    [[ "$output" == *'--force-reinit: rewriting .env (internal mode'* ]]
 }
 
 @test "check_existing_env_compat allows implicit --force-reinit when mode and domain match" {

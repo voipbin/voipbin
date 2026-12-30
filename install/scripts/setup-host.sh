@@ -3,17 +3,20 @@
 # The single sudo command in the AI-driven install flow. Owns every host
 # mutation: mkcert package install, mkcert CA trust-store install (two-pass
 # CAROOT handoff), DNS hijack (Corefile + setup-dns.sh), the compose default
-# docker network (fresh hosts, before any compose up), and the VoIP network
+# docker network (fresh hosts, before any compose up), the VoIP network
 # interfaces (setup-voip-network.sh - internal veth pairs, VOIP-1331, plus
-# external macvlan for pinned hosting-provider IPs).
+# secondary external addresses; pinned hosting-provider IPs are left to the
+# operator), and the Caddyfile when WEB_REVERSE_PROXY=true.
 #
 # Usage: sudo ./scripts/setup-host.sh
 #
 # Mode-aware (reads DOMAIN_MODE from .env, which must exist — run init first):
-#   internal: mkcert package, CA trust, DNS, VoIP interfaces
-#   external: VoIP interfaces only (TLS and DNS are operator-managed)
+#   internal: mkcert package, CA trust, DNS, docker network, VoIP interfaces
+#   external: docker network, VoIP interfaces (TLS and DNS are
+#             operator-managed), Caddyfile when WEB_REVERSE_PROXY=true
 #
-# Idempotent: each step probes current state and logs a skip when already done.
+# Idempotent: each step probes current state and logs a skip when already done;
+# the CA trust step and the Caddyfile run every time.
 
 set -e
 
@@ -104,7 +107,8 @@ check_env_exists() {
 }
 
 # =============================================================================
-# Steps (internal mode: all four; external mode: voip-network only)
+# Steps (internal mode: all but the Caddyfile; external mode: docker-network,
+# voip-network and, with WEB_REVERSE_PROXY=true, web-proxy)
 # =============================================================================
 
 # Step: install the mkcert package if missing (logic moved out of
@@ -273,7 +277,7 @@ step_setup_network() {
 # Caddy routes by Host header, not by IP, so unlike the CoreDNS Corefile
 # this never depends on HOST_EXTERNAL_IP and never needs regenerating on an
 # IP change — only on BASE_DOMAIN, which init.sh already refuses to change
-# on an existing .env without --force-reinit (which reruns setup-host.sh).
+# on an existing .env without --force-reinit (run setup-host.sh again after that).
 step_setup_web_proxy() {
     local base_domain
     base_domain=$(get_env_var "$ENV_FILE" BASE_DOMAIN)

@@ -219,7 +219,7 @@ What `start` does after initialization (`start.sh`, also used by the guided inst
 3. Detects a changed host IP and regenerates the IP-dependent configuration.
 4. Starts the infrastructure (MySQL, Redis, RabbitMQ) and creates the databases when needed.
 5. Generates the CoreDNS configuration and starts all services.
-6. Checks DNS resolution and the VoIP network interfaces (internal mode).
+6. Checks that `/etc/resolv.conf` points to CoreDNS and that the VoIP network interfaces exist (internal mode for the DNS part).
 7. Waits for the services to apply their own schema migrations and for the API, and enables the scheduled database backup.
 8. Creates the development seed account and extensions (opt-in, off by default, see [What Gets Created](#what-gets-created)).
 
@@ -299,13 +299,14 @@ domain, and the targets with your actual IPs):
 | `pstn.example.com` | A | Kamailio external IP | PSTN gateway |
 | `reg.example.com` | A | Kamailio external IP | Apex reg name. Passed to the web clients as `REGISTRAR_DOMAIN` and **not** covered by the wildcard below |
 | `*.reg.example.com` | A | Kamailio external IP | Per-customer SIP realm resolution (devices resolving the realm domain directly) and Talk WSS (:443) |
+| `*.trunk.example.com` | A | Kamailio external IP | Address of each SIP trunk (`<domain_name>.trunk.example.com`). **Not** covered by the `trunk` record |
 
 TTL guidance: a short TTL (300s or less) while setting up makes mistakes
 cheap to fix; raise it once `check-install.sh` passes.
 
 Remember that Host IP and Kamailio IP are **two different addresses**. The
-`voipbin dns` CLI subcommands print this exact table with your configured
-domain and IPs substituted.
+`voipbin dns` CLI subcommands print this table with your configured
+domain and IPs substituted, but without the `*.trunk` record.
 
 > **Warning: the web UIs are plain HTTP.** The `admin`/`meet`/`talk` UIs
 > are served over cleartext HTTP on ports 3003 to 3005 in both modes. On a
@@ -323,13 +324,14 @@ certificate must cover `api.`, `sip.`, `sip-service.`, `conference.`,
 `*.reg.example.com` is also needed by the Talk web softphone (it connects
 to `<customer-id>.reg.example.com`; `install-certs.sh` only warns when it
 is missing) and recommended for SIP devices that resolve the realm domain
-directly.
+directly. `*.trunk.example.com` is needed when a SIP device or PBX
+connects to a trunk over TLS and checks the certificate name.
 
 A wildcard requires the DNS-01 challenge (HTTP-01 cannot issue wildcards):
 
 ```bash
 certbot certonly --preferred-challenges dns --manual \
-  -d example.com -d '*.example.com' -d '*.reg.example.com'
+  -d example.com -d '*.example.com' -d '*.reg.example.com' -d '*.trunk.example.com'
 ```
 
 DNS-provider certbot plugins (for example `certbot-dns-cloudflare` and
@@ -476,12 +478,24 @@ switch on an existing install. Two supported escape hatches:
    mode. Always combine `--volumes` and `--purge`; `--purge` alone keeps
    the database volume with the old-domain realms, which is the worst
    state.
-2. **`init.sh --force-reinit`**: rewrites `.env`, certificates and (in
-   internal mode) the Corefile for the new domain without touching the
-   database, then prints the exact follow-up needed for live state: delete
+2. **`init.sh --force-reinit`**: copy `.env` to a safe place first. This
+   command writes new MySQL, RabbitMQ and PostgreSQL passwords and keeps no
+   copy of the old file, and the existing volumes need the old passwords.
+   Before you start the services, put the old values of
+   `MYSQL_ROOT_PASSWORD`, `RABBITMQ_DEFAULT_PASS` and `POSTGRES_PASSWORD`
+   into the new `.env`, and add your provider keys and other changed
+   settings again. The command rewrites `.env` for the new domain and
+   does not touch the database. In internal mode it keeps certificates that
+   exist and creates missing ones, and the Corefile is rewritten too (by this
+   command when it runs as root, otherwise by `setup-host.sh` or `start.sh`).
+   In external mode it installs the certificate you pass with `--cert` and
+   `--key` into `certs/` (it replaces `certs/api` and the files of the same
+   domain), and writes no Corefile. It then prints the exact follow-up needed for live state: delete
    and recreate extensions via the API (or `setup_test_customer.sh` for
    the test customer) and recreate the `registrar-manager`, `api-manager`,
-   `hook-manager`, `customer-manager` and `square-*` containers. Without
+   `hook-manager`, `customer-manager` and `square-*` containers. With
+   `WEB_REVERSE_PROXY=true` also run `sudo ./scripts/setup-host.sh` (it writes
+   the new Caddyfile) and restart `web-proxy`. Without
    an explicit `--mode`, `--force-reinit` is refused when it would silently
    target a different mode or domain than the existing install. Switching
    from internal to external additionally requires a clean host first
@@ -602,6 +616,7 @@ VoIPBin uses the `.voipbin.test` domain (based on IANA reserved `.test` TLD per 
 | `sip.voipbin.test` | KAMAILIO_EXTERNAL_IP | SIP Proxy (port 5060) |
 | `*.reg.voipbin.test` | KAMAILIO_EXTERNAL_IP | SIP Registration |
 | `trunk.voipbin.test` | KAMAILIO_EXTERNAL_IP | SIP Trunking |
+| `*.trunk.voipbin.test` | KAMAILIO_EXTERNAL_IP | Address of each SIP trunk (`<domain_name>.trunk.voipbin.test`) |
 | `pstn.voipbin.test` | KAMAILIO_EXTERNAL_IP | PSTN Gateway |
 
 #### Automatic DNS Setup
@@ -626,15 +641,15 @@ sudo ./voipbin dns regenerate
 If your host IP changes (e.g., after reboot, hibernate, or network change), the install automatically detects and regenerates all configurations:
 
 **What gets updated automatically:**
-- `HOST_EXTERNAL_IP`, `KAMAILIO_EXTERNAL_IP` and `RTPENGINE_EXTERNAL_IP` (in `.env`, or after a guided install in the Komodo Variables and `.env.komodo`)
+- `HOST_EXTERNAL_IP`, `KAMAILIO_EXTERNAL_IP` and `RTPENGINE_EXTERNAL_IP` (in `.env`, or after a guided install in the Komodo Variables and `.env.komodo`; the last two stay as they are when `EXTERNAL_IP_PINNED=true`)
 - CoreDNS configuration (`config/coredns/Corefile`)
-- SSL certificates (regenerated with new IP in SAN)
+- The API certificate (created again by mkcert with the new IP in SAN; not with `TLS_MODE=byo`)
 - Base64-encoded certificates (in the same place)
 - API manager container (recreated to use the new certificate)
 
 **Automatic detection happens when running:**
 - `sudo ./voipbin start`: Checks IP at startup
-- `sudo ./voipbin dns regenerate`: Checks and updates if changed
+- `sudo ./voipbin dns regenerate`: Always rewrites the Corefile and restarts CoreDNS; updates the addresses and the certificate only when the IP changed
 - `sudo ./voipbin network setup`: Checks and updates if changed
 
 **Manual verification:**
@@ -643,11 +658,18 @@ If your host IP changes (e.g., after reboot, hibernate, or network change), the 
 sudo grep -hs '^[A-Z]*_EXTERNAL_IP=' .env .env.komodo
 ip -4 addr
 
-# Regenerate the DNS configuration, and the addresses and certificates if the IP changed
-sudo ./voipbin dns regenerate
+# After a host IP change (also when `start` already detected it): update the
+# addresses and the DNS configuration, and the certificate if the new IP was not
+# applied yet, add the new addresses to the host, then recreate the containers
+sudo CAROOT="$(mkcert -CAROOT)" ./voipbin network setup
+sudo ./voipbin start
+
+# Rewrite the Corefile and restart CoreDNS. If the IP changed, this also updates the
+# addresses and the certificate, but does not add the addresses to the host
+sudo CAROOT="$(mkcert -CAROOT)" ./voipbin dns regenerate
 ```
 
-> **Note:** If you see `ERR_CERT_AUTHORITY_INVALID` after an IP change, run `sudo ./voipbin dns regenerate`. If the new IP was not applied yet, it regenerates the certificates and recreates the API manager container.
+> **Note:** `CAROOT` makes mkcert sign with your own CA. With plain `sudo` it uses the CA of root, which your browser does not trust, and the browser shows `ERR_CERT_AUTHORITY_INVALID`. The commands need mkcert: without it they stop after the new addresses are saved, the certificate keeps the old IP, and running them again does not create it. To create the certificates again in both cases, install mkcert (`sudo ./scripts/setup-host.sh`), run `sudo rm certs/api/cert.pem`, `sudo ./voipbin network setup` (adds the new addresses to the host), `sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start` and `sudo ./voipbin restart kamailio`. Your own certificate (`TLS_MODE=byo`) is never replaced: do not delete it, renew it with `install-certs.sh`.
 
 **Linux**: Modifies `/etc/resolv.conf` to use `127.0.0.1` (CoreDNS) as the
 primary nameserver, with captured upstream nameservers appended as
@@ -685,6 +707,12 @@ If you prefer not to modify system DNS, add these entries to your hosts file:
 192.168.1.108  sip.voipbin.test
 192.168.1.108  pstn.voipbin.test
 192.168.1.108  trunk.voipbin.test
+
+# A hosts file has no wildcards: add one line per customer (Talk calls and SIP
+# registration use this name) and one per trunk
+192.168.1.108  reg.voipbin.test
+192.168.1.108  <customer-id>.reg.voipbin.test
+192.168.1.108  <domain_name>.trunk.voipbin.test
 ```
 
 > **Tip:** Find your actual IPs with `sudo grep -hs '^[A-Z]*_EXTERNAL_IP=' .env .env.komodo` (run in `install/`)
@@ -695,7 +723,7 @@ SIP phones and softphones on your network can use the install's DNS:
 
 1. Find your host IP: `sudo grep -hs '^HOST_EXTERNAL_IP=' .env .env.komodo` (run in `install/`)
 2. Configure your SIP device's DNS server to point to the host IP
-3. Register to: `sip.voipbin.test` or `{customer_id}.reg.voipbin.test`
+3. Register to the domain `{customer_id}.reg.voipbin.test` (`sip.voipbin.test` can be the outbound proxy)
 
 ---
 
@@ -718,7 +746,7 @@ brew install mkcert       # macOS
 
 mkcert -install
 
-# Verify CA is installed
+# List the certificate files (its CA line does not check the trust store)
 sudo ./voipbin certs status
 ```
 
@@ -738,11 +766,16 @@ If using self-signed certificates, browsers block API requests silently. **You m
 # Check current certificate status
 sudo ./voipbin certs status
 
-# Trust mkcert CA (if not already trusted)
-sudo ./voipbin certs trust
+# Trust your mkcert CA (run it as your own user; safe to repeat)
+mkcert -install
 
-# Regenerate the certificates after the host IP changed
-sudo ./voipbin dns regenerate
+# After a host IP change, follow "Dynamic IP Detection" above
+
+# The new IP is already applied, but the browser still shows the error: create the
+# certificates again (not with TLS_MODE=byo: never delete your own certificate)
+sudo rm certs/api/cert.pem
+sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start
+sudo ./voipbin restart kamailio
 ```
 
 Do not delete `certs/` and re-run `init` to renew a certificate: `init` creates a new `.env` with new secrets (and a Komodo-managed install refuses it). Bring-your-own certificates are renewed with `install-certs.sh`, see [Certificate renewal](#certificate-renewal).
@@ -1091,13 +1124,13 @@ voipbin(api)> exit
 | `dns status` | Check DNS configuration |
 | `dns list` | List all DNS domains and their purposes |
 | `dns test` | Test domain resolution |
-| `dns setup` | Configure DNS forwarding |
-| `dns regenerate` | Regenerate Corefile and restart CoreDNS |
+| `dns setup` | Configure DNS forwarding on the host and start CoreDNS when it is not running; does not write the Corefile |
+| `dns regenerate` | Rewrite the Corefile and restart CoreDNS; when the host IP changed, also update the addresses and the certificate (see [Dynamic IP Detection](#dynamic-ip-detection-after-rebootnetwork-change)) |
 | `network status` | Show network configuration |
 | `network setup` | Create VoIP network interfaces |
 | `network teardown` | Remove VoIP network interfaces |
 | `certs status` | Check SSL certificate status |
-| `certs trust` | Install mkcert CA |
+| `certs trust` | Install mkcert CA (with `sudo` it is the CA of root; for your own CA run `mkcert -install`) |
 
 ##### Sidecar Management Commands
 
@@ -2261,7 +2294,7 @@ All managers connect to RabbitMQ, and all but `rag-manager` to MySQL. All but `h
 
 ### Environment Variables Reference
 
-`.env` is written by `init.sh` from `.env.template`, which documents every key. On a Komodo install the container values in it, including the secrets and certificates below, are then moved to Komodo Variables and `.env.komodo`: change them in the Komodo UI, not in `.env` (see [Komodo](#komodo-deployment-control-plane)). Provider variables (AI, speech, carriers, email, push) are listed once, in [Provider keys](#provider-keys), and are not repeated here.
+`.env` is written by `init.sh`; `.env.template` documents the keys. On a Komodo install the container values in it, including the secrets and certificates below, are then moved to Komodo Variables and `.env.komodo`: change them in the Komodo UI, not in `.env` (see [Komodo](#komodo-deployment-control-plane)). Provider variables (AI, speech, carriers, email, push) are listed once, in [Provider keys](#provider-keys), and are not repeated here.
 
 #### Core configuration
 
@@ -2285,7 +2318,7 @@ All managers connect to RabbitMQ, and all but `rag-manager` to MySQL. All but `h
 | `DOMAIN_SHORT_LABEL_ENABLED` | `false` | Short 4-character customer SIP domain labels instead of the full UUID. See the note below |
 | `VOIPBIN_SANDBOX_DEV_SEED` | `false` | Development seed account and extensions, see [What Gets Created](#what-gets-created) |
 | `DOMAIN_NAME_EXTENSION` | `reg.<BASE_DOMAIN>` | Realm suffix of extensions: an extension registers at `{customer_id}.{DOMAIN_NAME_EXTENSION}`. Derived by `init.sh`; do not edit alone |
-| `DOMAIN_NAME_TRUNK` | `trunk.<BASE_DOMAIN>` | Domain for trunk registration. Derived by `init.sh` |
+| `DOMAIN_NAME_TRUNK` | `trunk.<BASE_DOMAIN>` | Domain suffix of trunks: the address of a trunk is `{domain_name}.{DOMAIN_NAME_TRUNK}`. Derived by `init.sh`; do not edit alone |
 | `SCHEDULE_BACKUP_HOST_DIR` | `./backups/scheduled-db` | Where the scheduled database backup is written |
 
 > **`DOMAIN_SHORT_LABEL_ENABLED`:** a full-UUID customer label (`{customer_id}.reg.<domain>`) on a long `BASE_DOMAIN` can push SIP REGISTER messages over the UDP MTU and cause registration failures; `true` gives new customers a 4-character label instead. It is `false` by default because the helper scripts in `scripts/` (`softphone.py`, `test_call.py`, `setup_test_customer.sh`) still assume the long-form UUID realm.
@@ -2300,12 +2333,12 @@ All managers connect to RabbitMQ, and all but `rag-manager` to MySQL. All but `h
 |----------|-------------|
 | `API_SSL_CERT_BASE64` | Base64-encoded API SSL certificate |
 | `API_SSL_PRIVKEY_BASE64` | Base64-encoded API SSL private key |
-| `HOOK_SSL_CERT_BASE64`, `HOOK_SSL_PRIVKEY_BASE64` | The same for the webhook manager |
+| `HOOK_SSL_CERT_BASE64`, `HOOK_SSL_PRIVKEY_BASE64` | The same for `hook-manager` (inbound webhooks) |
 | `CERTS_PATH` | Path to SIP TLS certificates (default: `./certs`) |
 
 #### Google Cloud placeholders
 
-`GOOGLE_APPLICATION_CREDENTIALS` (see [Provider keys](#provider-keys)), `GCP_PROJECT_ID`, and `GCP_BUCKET_NAME_MEDIA` (rag-manager, storage-manager) hold non-empty placeholders so that services such as rag-manager pass their configuration check. `GCP_BUCKET_NAME_TMP` (api-manager, storage-manager) is empty by default. The placeholder key file is not enough for `tts-manager` or `transcribe-manager`, and real values are needed for file storage, RAG, text-to-speech and transcription (see [Known Limitations](#known-limitations)).
+`GOOGLE_APPLICATION_CREDENTIALS` (see [Provider keys](#provider-keys)), `GCP_PROJECT_ID`, and `GCP_BUCKET_NAME_MEDIA` (rag-manager, storage-manager) hold non-empty placeholders so that services such as rag-manager pass their configuration check. `GCP_BUCKET_NAME_TMP` (api-manager, storage-manager) is empty by default. File uploads, received MMS media and ZIP downloads (recordings) are written to this bucket first and fail while it is empty. Set it to a bucket of your project in `.env`, also on a Komodo install (an empty value is not moved to a Komodo Variable), and run `sudo ./voipbin start`. The placeholder key file is not enough for `tts-manager` or `transcribe-manager`, and real values are needed for file storage, RAG, text-to-speech and transcription (see [Known Limitations](#known-limitations)).
 
 #### Multi-host overrides (only when the state layer runs on its own host)
 
@@ -2333,7 +2366,8 @@ All managers connect to RabbitMQ, and all but `rag-manager` to MySQL. All but `h
   need a real GCP project and service-account key: replace `GCP_PROJECT_ID`,
   `GCP_BUCKET_NAME_MEDIA` and `GOOGLE_APPLICATION_CREDENTIALS`
   (in `.env`, or in the `VOIPBIN__` Variables of the same names on a Komodo
-  install). Text is embedded with `gemini-embedding-001` on Vertex AI in
+  install). Documents added as uploaded files also need `GCP_BUCKET_NAME_TMP`
+  (empty by default, set it in `.env`). Text is embedded with `gemini-embedding-001` on Vertex AI in
   `us-east4`; for another location add `- GOOGLE_EMBEDDING_LOCATION=<location>`
   to the `environment` list of `rag-manager` in `docker-compose.yml` and run
   `sudo ./voipbin start` (not every location serves the model).
@@ -2406,8 +2440,12 @@ cat /etc/resolv.conf    # Should show nameserver 127.0.0.1
 # Check resolver (macOS)
 cat /etc/resolver/voipbin.test
 
-# Regenerate DNS configuration
+# Configure DNS forwarding again (starts CoreDNS when it is not running)
 sudo ./voipbin dns setup
+
+# Rewrite the Corefile and restart CoreDNS (names resolve to wrong
+# addresses; after a host IP change follow "Dynamic IP Detection" above instead)
+sudo ./voipbin dns regenerate
 ```
 
 #### SIP Registration Fails
@@ -2446,14 +2484,16 @@ voipbin(api)> login <your admin email>
 #### Browser Shows Certificate Error
 
 ```bash
-# Check if mkcert CA is installed
-mkcert -check
-
-# If not installed:
+# Install the mkcert CA (run it as your own user; safe to repeat)
 mkcert -install
 
-# Regenerate the certificates after a host IP change
-sudo ./voipbin dns regenerate
+# After a host IP change, follow "Dynamic IP Detection" above
+
+# The new IP is already applied, but the browser still shows the error: create the
+# certificates again (not with TLS_MODE=byo: never delete your own certificate)
+sudo rm certs/api/cert.pem
+sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start
+sudo ./voipbin restart kamailio
 ```
 
 #### Scheduler Not Firing (`CHECK scheduler: fail`)
