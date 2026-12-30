@@ -81,6 +81,19 @@ teardown() {
     assert_file_contains "$PROJECT_ROOT/docker-compose.yml.dist" "image: voipbin/voip-kamailio-proxy@$lock"
 }
 
+@test "versions.lock.dist and docker-compose.yml.dist pin the same bin-rag-manager image" {
+    lock="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['images']['voipbin/bin-rag-manager'])" "$PROJECT_ROOT/versions.lock.dist")"
+    [[ "$lock" == sha256:* ]]
+    assert_file_contains "$PROJECT_ROOT/docker-compose.yml.dist" "image: voipbin/bin-rag-manager@$lock"
+}
+
+@test "rag-manager gets no GCP_REGION" {
+    run compose_service_block rag-manager
+    [ "$status" -eq 0 ]
+    echo "$output" | grep -q -- '- GCP_PROJECT_ID=' || return 1
+    if echo "$output" | grep -q 'GCP_REGION'; then return 1; fi
+}
+
 @test "docker-compose.yml.dist defines api-manager service" {
     assert_file_contains "$PROJECT_ROOT/docker-compose.yml.dist" "  api-manager:"
 }

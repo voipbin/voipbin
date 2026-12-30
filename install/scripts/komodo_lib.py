@@ -94,7 +94,7 @@ ENV_HOST_ONLY = (
 # Container keys that init.sh always writes non-empty:
 # (keys init.sh writes into .env) & (compose "${KEY" references)
 #   - the five host-only keys - keys whose literal value in init.sh is empty.
-# 43 keys; the four certificate keys may be empty in external mode (see
+# 42 keys; the four certificate keys may be empty in external mode (see
 # required_vars_missing). A unit test pins this tuple to init.sh and compose.
 KOMODO_REQUIRED_VARS = (
     "AMI_PASSWORD",
@@ -119,7 +119,6 @@ KOMODO_REQUIRED_VARS = (
     "ENGINE_BASE_KEY_ENCRYPTION_KEYS",
     "GCP_BUCKET_NAME_MEDIA",
     "GCP_PROJECT_ID",
-    "GCP_REGION",
     "GOOGLE_APPLICATION_CREDENTIALS",
     "HOOK_SSL_CERT_BASE64",
     "HOOK_SSL_PRIVKEY_BASE64",

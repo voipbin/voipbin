@@ -1328,7 +1328,9 @@ docker exec voipbin-db sh -c "MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" mysql -uroot -
 command needs the `db` container to be running (`docker compose up -d db`).
 
 The steps below are the normal procedure for moving an install that already
-uses service-owned schemas to a later version.
+uses service-owned schemas to a later version. Before `update all` on an install
+made before the `gemini-embedding-001` `rag-manager`, read
+[rag-manager embedding model (existing installs)](#rag-manager-embedding-model-existing-installs).
 
 `docker-compose.yml` and `.env` are yours: `git pull` never changes them and
 the CLI never merges them automatically. Upstream changes arrive in
@@ -1482,6 +1484,51 @@ An install deployed through Komodo keeps this value as a Komodo Variable instead
 Variable `VOIPBIN__REDIS_PASSWORD` (mark it secret, a random value of 64 hex characters) in the Komodo
 UI, do step 3, run `sudo ./voipbin komodo setup` so the stack environment lists it, then `sudo ./voipbin start`.
 
+#### rag-manager embedding model (existing installs)
+
+`rag-manager` (knowledge bases) now embeds text with Google's `gemini-embedding-001` on Vertex AI, in `us-east4` unless you set another location. The previous build used `text-embedding-004`, which Google retires on 2027-04-01, in `us-central1` by default, and read `GCP_REGION`. The new build does not read `GCP_REGION`.
+
+On its first start the new build migrates the PostgreSQL database, and **the previous build cannot start on it afterwards**, also when you do not use knowledge bases.
+
+Before `update all`:
+
+1. Location. Only if you set `GCP_REGION` to a location outside the US, or need a particular location: add this line to the `environment` list of `rag-manager` in your live `docker-compose.yml`, before the new image starts for the first time:
+
+   ```yaml
+         - GOOGLE_EMBEDDING_LOCATION=<location>
+   ```
+
+   Check in Google's documentation that the location serves `gemini-embedding-001`; not every location does. The line is only in your compose file: add it again if you later copy `docker-compose.yml.dist` over it. A `GCP_REGION` left in `.env` or in a Komodo Variable can stay (`env check` lists it as `INFO UNKNOWN`).
+2. Recommended: dump the PostgreSQL database. `sudo ./voipbin backup` does not include it. The dump holds the text of your knowledge bases, so keep it outside the checkout, readable only by you. The command has to end without an error and the file must not be empty:
+
+   ```bash
+   (umask 077; docker exec voipbin-postgres pg_dump -U voipbin -Fc -d bin_manager > "$HOME/rag-before-upgrade-$(date +%Y%m%d-%H%M%S).dump") && ls -l "$HOME"/rag-before-upgrade-*.dump
+   ```
+
+After the upgrade, knowledge base content that already exists is embedded again in the background. With a real Google key this is at least one Google embedding request per stored chunk, billed by Google. Until a knowledge base has been converted, searching it fails with `RAG_EMBEDDING_IN_PROGRESS`; without a working key nothing is converted. To see how far it is:
+
+```bash
+docker exec voipbin-postgres psql -U voipbin -d bin_manager -c "SELECT count(*) FILTER (WHERE c.embedding_v2_model IS DISTINCT FROM 'gemini-embedding-001') AS pending, count(*) FILTER (WHERE c.embedding_v2 IS NULL AND c.embedding_v2_model = 'gemini-embedding-001') AS failed FROM rag_chunks c JOIN rag_documents d ON d.id = c.document_id WHERE c.tm_delete IS NULL AND d.tm_delete IS NULL"
+```
+
+The conversion is finished when `pending` is 0. `failed` counts chunks that could not be embedded and are left out of search results. For the reason of an error see `docker compose logs rag-manager | grep -E 'Re-embed|Gave up embedding'` (on a Komodo install run `export COMPOSE_ENV_FILES=.env,.env.komodo` first).
+
+##### Keeping the new rag-manager image when you go back
+
+If you go back to a release from before this `rag-manager` build, keep only `rag-manager` on the new image. Syncing the earlier `versions.lock.dist` puts the previous `rag-manager` image back, which cannot start on the migrated database and restarts over and over. So set the image again after the sync and **before** you start the services. Run this in `install/`, with `<previous commit>` being the commit of the release you go back to (`git log --oneline -- versions.lock.dist` lists them):
+
+```bash
+git checkout <previous commit> -- docker-compose.yml.dist versions.lock.dist scripts/
+COMPOSE_FILE="$PWD/docker-compose.yml" bash scripts/sync-compose-images.sh
+sed -i 's|voipbin/bin-rag-manager@sha256:[0-9a-f]*|voipbin/bin-rag-manager@sha256:bab07f76308fc0e0651fb58d23150a317b804b675353499a4d14695b52c3fbff|' docker-compose.yml
+grep 'bin-rag-manager@' docker-compose.yml
+sudo ./voipbin start
+```
+
+The `grep` has to show the digest above before you run `start`. Run the `sed` and `grep` lines again after every later sync. The other services run their earlier builds, and no data is lost. Going back past `poppy-manager` has further steps, see [Poppy manager](#going-back-to-the-release-before-poppy-manager). If the new image never started (for example `update all` stopped before it recreated the containers), this start is its first one: add the location line above if you need it, and take the dump first if you have none. To return to the current release afterwards, run `git checkout HEAD -- docker-compose.yml.dist versions.lock.dist scripts/` and `sudo ./voipbin update all`.
+
+Running the previous `rag-manager` image instead needs the PostgreSQL dump taken before the upgrade and the `GCP_REGION` line in its `environment` list, and loses everything added to knowledge bases since the upgrade.
+
 #### Poppy manager (existing installs)
 
 Poppy is now served by its own service, `poppy-manager`. **Every existing install has to add it to `docker-compose.yml` before the next `update all`, also when you do not use Poppy**: the version lock pins its image, so without the service `update all` stops at the image sync (`versions.lock pins voipbin/bin-poppy-manager, which docker-compose.yml never references`) and changes no container.
@@ -1577,7 +1624,15 @@ These steps return to the release just before this one and keep what changed in 
          - POPPY_ENCRYPTION_KEYS=${POPPY_ENCRYPTION_KEYS:-}
    ```
 
-7. `COMPOSE_FILE="$PWD/docker-compose.yml" bash scripts/sync-compose-images.sh`, then `sudo ./voipbin start`.
+7. `COMPOSE_FILE="$PWD/docker-compose.yml" bash scripts/sync-compose-images.sh`.
+8. Keep `rag-manager` on its new image, or it restarts over and over (see [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back)):
+
+   ```bash
+   sed -i 's|voipbin/bin-rag-manager@sha256:[0-9a-f]*|voipbin/bin-rag-manager@sha256:bab07f76308fc0e0651fb58d23150a317b804b675353499a4d14695b52c3fbff|' docker-compose.yml
+   grep 'bin-rag-manager@' docker-compose.yml
+   ```
+
+9. `sudo ./voipbin start`.
 
 Before you upgrade again, undo step 5 with `git checkout HEAD -- docker-compose.yml.dist versions.lock.dist scripts/` and follow the upgrade steps above; the data is copied again.
 
@@ -1603,13 +1658,13 @@ When it prints `0`, do this after `restore` has printed `Restore complete` (it r
 docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS poppy_poppies, poppy_keys, poppy_grants, poppy_authorization_codes, poppy_device_codes, poppy_refresh_tokens, poppy_data_imports, poppy_schema_migrations"'
 ```
 
-**If you also go back to the previous release** (the recovery after a failed `update all`), remove the new service before you sync the previous files, or the sync stops because `docker-compose.yml` still names `poppy-manager`: run `docker compose rm -sf poppy-manager`, delete its block from `docker-compose.yml`, and make sure `webchat-manager` has the two Poppy lines of step 6 of [Going back](#going-back-to-the-release-before-poppy-manager). Do not start the stack before that.
+**If you also go back to the previous release** (the recovery after a failed `update all`), remove the new service before you sync the previous files, or the sync stops because `docker-compose.yml` still names `poppy-manager`: run `docker compose rm -sf poppy-manager`, delete its block from `docker-compose.yml`, and make sure `webchat-manager` has the two Poppy lines of step 6 of [Going back](#going-back-to-the-release-before-poppy-manager). Do not start the stack before that. Also keep `rag-manager` on its new image: after the sync and before you start, set it as described in [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back).
 
 Do **not** run `scripts/poppy-rollback.sql` after restoring such a backup: it would overwrite the restored data. On this release `poppy-manager` copies the restored data again. A newer backup needs none of this. If the backup is also older than Poppy, continue with the next section.
 
 #### Restoring a backup taken before Poppy
 
-`restore` imports the old data but does not remove the new Poppy tables, and it leaves your `docker-compose.yml` and `versions.lock` as they are. When the new services start on such a database, webchat-manager and conversation-manager stop on a failing migration. After `restore` and **before `voipbin start`** (also when you restored because `update all` failed and you go back to the older images), do this with the `db` container running:
+`restore` imports the old data but does not remove the new Poppy tables, and it leaves your `docker-compose.yml` and `versions.lock` as they are. When the new services start on such a database, webchat-manager and conversation-manager stop on a failing migration. After `restore` and **before `voipbin start`** (also when you restored because `update all` failed and you go back to the older images), do this with the `db` container running. When you go back to older images, also [keep `rag-manager` on its new image](#keeping-the-new-rag-manager-image-when-you-go-back) before `voipbin start`:
 
 1. Check the restored schema versions:
 
@@ -2221,7 +2276,7 @@ All managers connect to MySQL, Redis, and RabbitMQ.
 
 #### Google Cloud placeholders
 
-`GOOGLE_APPLICATION_CREDENTIALS` (see [Provider keys](#provider-keys)), `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_BUCKET_NAME_MEDIA` (rag-manager, storage-manager) and `GCP_BUCKET_NAME_TMP` (api-manager, storage-manager) hold non-empty placeholders so that services such as rag-manager pass their configuration check. The placeholder key file is not enough for `tts-manager` or `transcribe-manager`, and real values are needed for file storage, RAG, text-to-speech and transcription (see [Known Limitations](#known-limitations)).
+`GOOGLE_APPLICATION_CREDENTIALS` (see [Provider keys](#provider-keys)), `GCP_PROJECT_ID`, `GCP_BUCKET_NAME_MEDIA` (rag-manager, storage-manager) and `GCP_BUCKET_NAME_TMP` (api-manager, storage-manager) hold non-empty placeholders so that services such as rag-manager pass their configuration check. The placeholder key file is not enough for `tts-manager` or `transcribe-manager`, and real values are needed for file storage, RAG, text-to-speech and transcription (see [Known Limitations](#known-limitations)).
 
 #### Multi-host overrides (only when the state layer runs on its own host)
 
@@ -2247,9 +2302,12 @@ All managers connect to MySQL, Redis, and RabbitMQ.
   providers and the local speech sidecars do not replace it.
 - **`rag-manager` starts with placeholder GCP values.** RAG ingestion and query
   need a real GCP project and service-account key: replace `GCP_PROJECT_ID`,
-  `GCP_REGION`, `GCP_BUCKET_NAME_MEDIA` and `GOOGLE_APPLICATION_CREDENTIALS`
+  `GCP_BUCKET_NAME_MEDIA` and `GOOGLE_APPLICATION_CREDENTIALS`
   (in `.env`, or in the `VOIPBIN__` Variables of the same names on a Komodo
-  install).
+  install). Text is embedded with `gemini-embedding-001` on Vertex AI in
+  `us-east4`; for another location add `- GOOGLE_EMBEDDING_LOCATION=<location>`
+  to the `environment` list of `rag-manager` in `docker-compose.yml` and run
+  `sudo ./voipbin start` (not every location serves the model).
 - **AMI/ARI credentials are fixed, not randomized** (`asterisk`/`asterisk`)
   because they're baked into the Asterisk images. Do not change these two
   values, it will only break authentication, not improve security. See

@@ -927,7 +927,7 @@ Key services:
   the local `postgres` (pgvector) service. **It runs with the placeholder GCP
   values init.sh writes, but RAG ingestion/query requires a real GCP project and
   service-account key** — embedding calls fail at Vertex AI / GCS until you
-  replace `GCP_PROJECT_ID` / `GCP_REGION` / `GCP_BUCKET_NAME_MEDIA` and
+  replace `GCP_PROJECT_ID` / `GCP_BUCKET_NAME_MEDIA` and
   `GOOGLE_APPLICATION_CREDENTIALS` in `.env` (in the `VOIPBIN__` Komodo
   Variables on a Komodo install)
 - `timeline-manager` - Call timeline analytics, backed by the local `clickhouse`
