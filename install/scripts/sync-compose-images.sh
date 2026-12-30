@@ -79,9 +79,9 @@ fi
 # fail forever on an intentional omission, and people would learn to ignore it.
 #
 # voipbin/bin-sentinel-manager
-#   Permanently excluded from compose: it authenticates only via
-#   rest.InClusterConfig() and exists solely to watch Kubernetes pod lifecycle
-#   events, so a Compose deployment has nothing for it to do. It stays pinned in
+#   Not part of the compose stack: its Docker backend needs a read-only Docker
+#   socket proxy and finds the Asterisk containers by name prefixes this stack
+#   does not use (see the comment in docker-compose.yml.dist). It stays pinned in
 #   the lock anyway so the lock keeps describing the full monorepo snapshot (a
 #   commitment carried over from the single-server-production-mode design).
 LOCK_ONLY_IMAGES=(

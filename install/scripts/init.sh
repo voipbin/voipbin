@@ -2,9 +2,10 @@
 # VoIPBin Install Initialization Script
 # Generates .env file with auto-detected values and creates necessary certificates
 #
-# Usage: sudo ./voipbin init
+# Usage: ./scripts/init.sh [OPTIONS]   (or: sudo ./voipbin init [OPTIONS])
 #
-# This script requires sudo for DNS forwarding configuration
+# Does not require root. As root it also installs the mkcert CA and sets up DNS;
+# without root, sudo ./scripts/setup-host.sh does that afterwards.
 
 set -e
 
@@ -91,9 +92,11 @@ Options:
                               --kamailio-ip). Both flags must be given
                               together, or neither.
   --yes, -y                   Answer yes to all prompts (non-interactive)
-  --force-reinit              Rewrite .env/certs/Corefile for a new mode or
-                              domain (never touches the database; prints the
-                              live-state follow-up steps on completion)
+  --force-reinit              Rewrite .env for a new mode or domain (internal
+                              mode: also the Corefile; external mode: also
+                              installs --cert/--key; never touches the database; prints the
+                              live-state follow-up steps on completion).
+                              Copy .env first: the new one has new passwords
   --web-reverse-proxy         Enable the Caddy reverse proxy so api/admin/
                               meet/talk are reachable without host port
                               suffixes (external mode only, requires
@@ -328,12 +331,21 @@ print_force_reinit_followup() {
     echo ""
     log_warn "The database was NOT touched. Extension SIP realms still embed the old domain."
     echo ""
+    echo "Before you start the services:"
+    echo "  - Copy MYSQL_ROOT_PASSWORD, RABBITMQ_DEFAULT_PASS and POSTGRES_PASSWORD from"
+    echo "    your copy of the old .env into the new .env. The existing volumes still use"
+    echo "    the old values. Add your provider keys and other settings"
+    echo "    you changed again too."
+    echo "  - Run: sudo ./scripts/setup-host.sh"
+    echo "    (with --web-reverse-proxy it writes the Caddyfile for the new domain)"
+    echo ""
     echo "To finish switching the live state to the new domain:"
     echo "  1. Delete the old extensions and recreate them via the API"
     echo "     (for the test customer: ./scripts/setup_test_customer.sh)"
     echo "  2. Recreate the services that cache domain configuration:"
     echo "     $(compose_hint rm -fsv registrar-manager api-manager hook-manager customer-manager square-admin square-meet square-talk)"
     echo "     $(compose_hint up -d registrar-manager api-manager hook-manager customer-manager square-admin square-meet square-talk)"
+    echo "     With --web-reverse-proxy also (reads the new Caddyfile): $(compose_hint restart web-proxy)"
     echo ""
 }
 
@@ -369,7 +381,7 @@ check_existing_env_compat() {
     if [[ "$(komodo_mode)" != "none" ]]; then
         log_error "This install is managed by Komodo; re-initializing would replace secrets Komodo holds."
         log_error "To apply configuration changes run: sudo ./voipbin start"
-        log_error "To start over run: sudo ./voipbin clean --volumes --purge"
+        log_error "To start over (deletes all data) run: sudo ./voipbin clean --volumes --purge --network"
         die 2 "re-initialization of an install managed by Komodo is refused (--yes and --force-reinit included)"
     fi
 
@@ -381,8 +393,8 @@ check_existing_env_compat() {
 
     if [[ "$INIT_FORCE_REINIT" == "true" ]]; then
         # Footgun guard: without an explicit --mode, the internal/voipbin.test
-        # defaults would silently overwrite an existing external install's
-        # .env/certs with self-signed config. Require the operator to state
+        # defaults would silently replace an existing external install's
+        # .env with internal-mode config (existing certificate files are kept). Require the operator to state
         # the target when it differs from what is installed.
         if [[ "$INIT_MODE_EXPLICIT" != "true" ]] \
             && [[ "$existing_mode" != "$INIT_MODE" || "$existing_domain" != "$TARGET_DOMAIN" ]]; then
@@ -418,7 +430,7 @@ check_existing_env_compat() {
         check_web_reverse_proxy_restated "$existing_web_reverse_proxy" \
             "--force-reinit requires re-passing --web-reverse-proxy explicitly"
 
-        log_warn "--force-reinit: rewriting .env/certs/Corefile for mode=$INIT_MODE domain=$TARGET_DOMAIN"
+        log_warn "--force-reinit: rewriting .env (internal mode: also the Corefile; external mode: also the certificates) for mode=$INIT_MODE domain=$TARGET_DOMAIN"
         return 0
     fi
 
@@ -452,15 +464,18 @@ check_existing_env_compat() {
     echo "Extension SIP realms embed the domain in the database; switching"
     echo "requires wiping or regenerating that state. Two supported paths:"
     echo ""
-    echo "  1. Full reset (demo installs):"
-    echo "       ./scripts/clean.sh --volumes --purge"
+    echo "  1. Full reset (demo installs, deletes all data):"
+    echo "       sudo ./voipbin clean --volumes --purge --network"
+    echo "     (add --dns when you switch from internal to external mode),"
     echo "     then re-run init for the new mode/domain."
     echo ""
     echo "  2. Keep the database, rewrite config only:"
     echo "       ./scripts/init.sh --force-reinit ..."
+    echo "     Copy .env first: the new one has new passwords, and the existing"
+    echo "     volumes need the old ones."
     echo "     (prints the required live-state follow-up; never touches the DB)"
     echo ""
-    die 1 "mode/domain switch requires clean.sh --volumes --purge or --force-reinit"
+    die 1 "mode/domain switch requires sudo ./voipbin clean --volumes --purge --network or --force-reinit"
 }
 
 # Setup DNS by calling the setup-dns.sh script
@@ -595,7 +610,8 @@ generate_random_key_short() {
 # services read them from their container environment (see .env.template).
 # Each is a comma separated list of <version>:<base64 of 32 bytes>; the highest
 # version encrypts and every listed version decrypts. They are generated here
-# at install time and written to .env only (never to the repository). A key
+# at install time and written to .env, never to the repository; a later Komodo
+# setup moves them to Komodo Variables and .env.komodo. A key
 # that is lost cannot be recovered, so an existing value is reused on every
 # path that rewrites .env.
 
@@ -708,7 +724,8 @@ ensure_encryption_keys() {
 }
 
 # Generate sequential external IPs for services
-# Uses a fixed offset from host IP to ensure unique, predictable IPs
+# Uses a fixed offset from the host IP so the IPs are predictable. Nothing checks
+# that they are free
 generate_service_ips() {
     local host_ip="$1"
 
@@ -822,7 +839,7 @@ main() {
                 INIT_TLS_MODE="mkcert"
             else
                 log_warn "  mkcert not found - will use self-signed certificates"
-                log_warn "  Install mkcert for browser-trusted certs: sudo apt install mkcert && mkcert -install"
+                log_warn "  start.sh replaces them with mkcert certificates; sudo ./scripts/setup-host.sh installs mkcert"
                 INIT_TLS_MODE="selfsigned"
             fi
             ;;
@@ -936,8 +953,8 @@ main() {
     # the root account (DATABASE_ASTERISK_USERNAME=root in docker-compose.yml).
     # A dedicated least-privilege user is better practice regardless.
     # docker-compose.yml still defaults to root when these two vars are
-    # absent from .env, so existing installs are unaffected until they
-    # re-run init.sh (or apply the migration manually).
+    # absent from .env, so existing installs are unaffected until the two
+    # vars are added to .env and start.sh runs (it creates the user).
     #
     # VOIP-1332: the auth failures VOIP-1328 originally saw (misleadingly
     # reported by Asterisk as "err 1045 Access Denied") are actually caused
@@ -993,12 +1010,14 @@ GCPEOF
 # ==============================================================================
 # Google Cloud Platform (Optional - for TTS, storage, and AI features)
 # Set to your service account JSON path for full functionality
-# Default uses a dummy file that allows services to start without GCP
+# Default is a dummy file, not a valid key: the other services start with it,
+# but tts-manager keeps restarting and transcription does not work
 #
-# The project and bucket placeholders below are deliberately non-empty:
+# The project and media bucket placeholders below are deliberately non-empty:
 # rag-manager's Validate() hard-fails at boot on an empty GCP_PROJECT_ID,
-# before any GCP client is constructed. These values satisfy that
-# validation without granting any GCP access — replace them with your real
+# before any GCP client is constructed. GCP_BUCKET_NAME_TMP is not checked and
+# stays empty. The placeholders satisfy that validation without granting any
+# GCP access. Replace them with your real
 # project to actually use RAG ingestion/query, TTS, or storage.
 # ==============================================================================
 GOOGLE_APPLICATION_CREDENTIALS=./config/dummy-gcp-credentials.json
@@ -1016,7 +1035,8 @@ HOOK_SSL_CERT_BASE64=$API_SSL_CERT_BASE64
 HOOK_SSL_PRIVKEY_BASE64=$API_SSL_PRIVKEY_BASE64
 
 # ==============================================================================
-# Install Mode (written by init.sh - re-run init to change; see docs)
+# Install Mode (written by init.sh - do not edit; to change it see README.md
+# "Changing mode or domain later")
 # ==============================================================================
 # DOMAIN_MODE: internal (CoreDNS serves *.voipbin.test) | external (operator DNS)
 DOMAIN_MODE=$INIT_MODE
@@ -1042,12 +1062,13 @@ BASE_DOMAIN=$DERIVED_BASE_DOMAIN
 # Host's external IP (your machine's LAN IP)
 HOST_EXTERNAL_IP=$HOST_IP
 
-# Kamailio's dedicated external IP (auto-detected available IP in your subnet)
+# Kamailio's dedicated external IP: --kamailio-ip, or derived from the host IP
+# (normally last octet + 8; not checked for being free)
 # This MUST be different from HOST_EXTERNAL_IP to avoid SIP loop detection
 KAMAILIO_EXTERNAL_IP=$KAMAILIO_EXTERNAL_IP
 
-# RTPEngine's dedicated external IP (for RTP media traffic)
-# Auto-detected available IP in your subnet
+# RTPEngine's dedicated external IP (for RTP media traffic): --rtpengine-ip, or
+# derived from the host IP (normally last octet + 9; not checked for being free)
 RTPENGINE_EXTERNAL_IP=$RTPENGINE_EXTERNAL_IP
 
 # When true, KAMAILIO_EXTERNAL_IP/RTPENGINE_EXTERNAL_IP were set explicitly
@@ -1074,7 +1095,7 @@ REGISTRAR_DOMAIN=$DERIVED_REGISTRAR_DOMAIN
 CONFERENCE_URL=$DERIVED_CONFERENCE_URL
 CONFERENCE_DOMAIN=$DERIVED_CONFERENCE_DOMAIN
 
-# Domain names for extension and trunk registration
+# Domain names for extension registration and trunk addresses
 DOMAIN_NAME_EXTENSION=$DERIVED_DOMAIN_NAME_EXTENSION
 DOMAIN_NAME_TRUNK=$DERIVED_DOMAIN_NAME_TRUNK
 DOMAIN_SHORT_LABEL_ENABLED=false
@@ -1132,7 +1153,7 @@ HUBSPOT_MCP_OAUTH_CLIENT_ID=
 HUBSPOT_MCP_OAUTH_CLIENT_SECRET=
 
 # ==============================================================================
-# AWS (OPTIONAL - for transcription)
+# AWS (OPTIONAL - for transcription and text-to-speech)
 # ==============================================================================
 AWS_ACCESS_KEY=
 AWS_SECRET_KEY=
@@ -1143,7 +1164,8 @@ AWS_SECRET_KEY=
 JWT_KEY=$JWT_KEY
 MYSQL_ROOT_PASSWORD=$MYSQL_ROOT_PASSWORD
 # Encryption keys for the secrets ai-manager and poppy-manager store in the
-# database. Generated once and reused when init.sh is re-run. Back up this file:
+# database. Generated once and reused when init.sh is re-run. Back up this file,
+# and .env.komodo after a guided install, which then holds these keys:
 # a lost key cannot be recovered and the secrets stored under it become
 # unreadable.
 MCP_SECRET_ENCRYPTION_KEYS=$MCP_SECRET_ENCRYPTION_KEYS
@@ -1359,27 +1381,25 @@ EOF
     log_info "SIP Services:"
     log_info "  sip.${TARGET_DOMAIN}    → $KAMAILIO_EXTERNAL_IP"
     # Branch on the TLS mode first: byo certs are operator-provided and must
-    # never get the self-signed warning or the destructive rm -rf advice.
-    # Internal-mode output (mkcert/selfsigned) stays byte-identical.
+    # never get the self-signed warning. start.sh replaces self-signed
+    # certificates with mkcert ones in internal mode.
     if [[ "$INIT_TLS_MODE" == "byo" ]]; then
         log_info "  SSL Certs:      operator-provided (BYO), managed via scripts/install-certs.sh"
     elif [[ "$USE_MKCERT" == "true" ]]; then
         log_info "  SSL Certs:      mkcert (browser-trusted)"
     else
-        log_warn "  SSL Certs:      self-signed (browser will show warnings)"
+        log_warn "  SSL Certs:      self-signed (start.sh replaces them with mkcert certificates)"
         echo ""
-        log_warn "To avoid browser certificate warnings, install mkcert:"
-        echo "    sudo apt install mkcert    # or: brew install mkcert"
-        echo "    mkcert -install"
-        echo "    rm -rf $CERTS_DIR"
-        echo "    voipbin> init"
+        log_warn "start.sh needs mkcert. Install it before you start:"
+        echo "    sudo ./scripts/setup-host.sh    # installs mkcert and trusts its CA"
+        echo "    ./scripts/start.sh              # without sudo, so it signs with that CA"
     fi
     echo ""
     log_info "Next steps:"
     echo "  1. (Optional) Edit .env to add your API keys (GCP, OpenAI, etc.)"
     echo "     Once Komodo is set up, change the Google key file path in the"
     echo "     Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS, not in .env."
-    echo "  2. Run: voipbin> start"
+    echo "  2. Run: sudo ./scripts/setup-host.sh, then ./scripts/start.sh"
     echo ""
 
     if [[ "$INIT_FORCE_REINIT" == "true" ]]; then

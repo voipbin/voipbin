@@ -281,13 +281,13 @@ show_status() {
     echo "Configuration:"
     echo "  OS:          $os"
     echo "  DNS Server:  CoreDNS (Docker, port 53)"
-    echo "  Domain:      *.voipbin.test → $host_ip"
+    echo "  Domain:      *.voipbin.test (web names → $host_ip, SIP names → Kamailio IP)"
     echo ""
     echo "How it works:"
     if [[ "$os" == "linux" ]]; then
         echo "  CoreDNS runs on 127.0.0.1:53 (Docker container)"
         echo "  /etc/resolv.conf points to 127.0.0.1"
-        echo "  CoreDNS: *.voipbin.test → $host_ip, others → 8.8.8.8"
+        echo "  CoreDNS: web names → $host_ip, SIP names → Kamailio IP, others → 8.8.8.8"
         echo "  Original resolv.conf backed up to $RESOLV_BACKUP"
     else
         echo "  macOS resolver forwards .voipbin.test to CoreDNS"

@@ -3117,14 +3117,14 @@ class VoIPBinCLI:
             "hook": ("Test webhook operations", "hook <action> [options]\n  Type 'hook help' for more details"),
             "config": ("View/set configuration", "config [key] [value]\n  config                Show all settings\n  config log_lines 100  Set value\n  config reset          Reset to defaults"),
             "dns": ("DNS setup for SIP domains", "dns [status|list|setup|regenerate|test]\n  dns status       Check DNS configuration\n  dns list         List all DNS domains and their purposes\n  dns setup        Setup DNS forwarding to CoreDNS (requires sudo)\n  dns regenerate   Regenerate Corefile and restart CoreDNS (requires sudo)\n  dns test         Test domain resolution"),
-            "certs": ("Manage SSL certificates", "certs [status|trust]\n  certs status   Check certificate configuration\n  certs trust    Install mkcert CA for browser-trusted certificates"),
+            "certs": ("Manage SSL certificates", "certs [status|trust]\n  certs status   Check certificate configuration\n  certs trust    Install the mkcert CA of root (for your own browser run mkcert -install as your user)"),
             "network": ("Manage VoIP network interfaces", "network [status|setup|teardown]\n  network status                       Show current network configuration\n  network setup                        Setup VoIP network interfaces\n  network setup --external-ip X.X.X.X  Setup with fixed external IP\n  network teardown                     Remove VoIP network interfaces"),
             "prepare-customer": ("Prepare the install admin's customer for PSTN calls (safe to repeat)", "prepare-customer [--admin-email <email>] [--admin-password-file <path>]\n  Ensures: identity verified, admin agent permission 33 (ProjectSuperAdmin + CustomerAdmin), billing plan\n  unlimited, and an outbound config. A missing outbound config is created with every country in the\n  destination whitelist; an EMPTY whitelist is filled the same way; a non-empty whitelist is kept.\n  It is declarative: running it again restores these settings even if you changed them on purpose\n  (admin permission lowered, whitelist emptied to block calls, billing plan). Do not run it again on an\n  install where you blocked outbound calls on purpose. A rejected identity verification is never overridden.\n  The admin password is only used to log in and is never changed: give it with --admin-password-file <path>\n  or type it at the prompt (terminal only). --admin-email defaults to the\n  admin of the guided install. 'voipbin install' runs this as its last step.\n  Last line: VOIPBIN_PREPARE: status=ok|error ...  Exit code 0 ok, 1 failure, 2 script missing"),
             "install": ("Guided install (checks, configuration, host setup, start, admin account, PSTN preparation)", "install [--yes] [--admin-email <email>] [--admin-password-file <path>]\n          [--mode internal|external --domain <d> --tls byo --cert <f> --key <f>]\n          [--web-reverse-proxy] [--resume] [--reset-admin-password]\n  install                     Interactive: asks before changing the host and for the admin email\n  install --yes --admin-email <e> --admin-password-file <path>\n                              Non-interactive; the generated admin password is written to <path> (0600,\n                              must not exist; a relative path is relative to this directory)\n  install --resume            Continue an install that stopped after the configuration step\n  --reset-admin-password      Set a new password when the admin account already exists\n  Last line: VOIPBIN_INSTALL: status=ok|error ...  Exit code 0 ok, 1 user/verification error, 2 environment error"),
             "init": ("Generate configuration only (.env, certificates)", "init [init.sh options]\n  Runs scripts/init.sh with the given options (for example --yes, --mode external ...)\n  'install' runs this for you."),
             "clean": ("Remove containers, data or generated files", "clean [options] [--force]\n  clean --containers  Remove app containers (keeps db/redis/mq/dns)\n  clean --volumes     Remove docker volumes: MySQL, PostgreSQL and ClickHouse databases,\n                      call recordings, Redis and RabbitMQ data\n  clean --images      Remove docker images\n  clean --network     Teardown VoIP network interfaces\n  clean --dns         Remove DNS configuration\n  clean --purge       Remove generated files (.env, certs, configs, docker-compose.yml, versions.lock)\n  clean --all         All of the above (full reset)\n  --volumes/--images/--purge/--all list what will be removed and ask for 'yes';\n  --force skips the question (required when not run from a terminal)"),
             "update": ("Update the install", "update [subcommand] [--check] [--skip-backup]\n  update               Pull latest Docker images + restart services\n                       (pinned repo: pulls pinned digests only; real upgrades = 'update all')\n  update --check       Dry-run: show available image updates\n  update scripts       Update scripts/configs from GitHub (with backup)\n  update scripts --check  Dry-run: show what would change\n  update all           Full upgrade. Pinned repo: backup -> git pull -> compose pull\n                       -> migrate -> up -d -> verify (safe-ordered)\n  update all --skip-backup  Skip the automatic pre-upgrade backup (pinned repo)\n  update all --check   Dry-run: describe the upgrade plan, change nothing"),
-            "backup": ("Create a full data backup", "backup\n  Dumps MySQL (all databases), archives recording volumes, and copies\n  .env/certs/versions.lock into backups/<timestamp>/ (chmod 700/600).\n  Runs while services are up (mysqldump --single-transaction).\n  Retention: last 7 backups are kept.\n  NOTE: backups contain your full .env secrets in plaintext - copy them\n  off-host (rsync/rclone) for real disaster recovery."),
+            "backup": ("Create a full data backup", "backup\n  Dumps MySQL (all databases), archives recording volumes, and copies\n  .env/certs/versions.lock into backups/<timestamp>/config/ (chmod 700/600).\n  Runs while services are up (mysqldump --single-transaction).\n  Retention: last 7 backups are kept.\n  NOTE: backups contain your full .env secrets in plaintext - copy them\n  off-host (rsync/rclone) for real disaster recovery."),
             "restore": ("Restore data from a backup (DESTRUCTIVE)", "restore <timestamp> --force\n  restore              List available backups\n  restore <ts> --force Restore MySQL dump + recordings + config from backups/<ts>/\n  DESTRUCTIVE: overwrites current DATA. Requires --force AND all services\n  stopped except db and redis. Flushes Redis after import.\n  (restore = DATA from backups/. rollback = image override history, unpinned repos only.)"),
             "rollback": ("Rollback to previous version", "rollback [N]\n  rollback             Interactive version selection\n  rollback N           Restore version by number (e.g., rollback 2)\n  rollback --list      Show available versions\n  NOTE: rollback replays docker-compose.override.yml IMAGE snapshots and only\n  applies to UNPINNED repos (refused when versions.lock exists).\n  For DATA restore use 'restore <ts>' instead."),
             "version": ("Show pinned image versions", "version [--json]\n  version              Show version table\n  version --json       Output as JSON for scripting"),
@@ -3434,7 +3434,7 @@ class VoIPBinCLI:
 
         # Optional provider keys: whether each one is set, nothing more
         # (none of them is needed for the stack to start).
-        print(f"  {gray('Optional provider keys (set in .env; after a change run: sudo ./voipbin start):')}")
+        print(f"  {gray('Optional provider keys in .env (after a change run: sudo ./voipbin start; on a Komodo install a key that was moved to a Komodo Variable shows as empty here: change it in VOIPBIN__<name>):')}")
         gcp_creds_path = get_env_var("GOOGLE_APPLICATION_CREDENTIALS")
         if not gcp_creds_path:
             gcp_state = "empty"
@@ -3452,7 +3452,7 @@ class VoIPBinCLI:
             print(f"  {icon} {label:<36} {shown}")
 
         # DNS Configuration
-        print(f"\n{bold('DNS Domains')} (*.{base_domain} → {host_ip})")
+        print(f"\n{bold('DNS Domains')} (*.{base_domain}: web names → {host_ip}, SIP names → Kamailio IP)")
         print("-" * 60)
 
         # Check if CoreDNS is running and DNS is configured
@@ -3479,7 +3479,7 @@ class VoIPBinCLI:
             print(f"    {'http://meet.' + base_domain + ':3004':<34}Meet")
             print(f"    {'http://talk.' + base_domain + ':3005':<34}Talk")
 
-        print(f"\n  {bold('SIP Services')} (Kamailio: {host_ip})")
+        print(f"\n  {bold('SIP Services')} (Kamailio: KAMAILIO_EXTERNAL_IP in .env, or in .env.komodo on a Komodo install)")
         print(f"    {'sip.' + base_domain:<34}SIP proxy")
         print(f"    {'sip-service.' + base_domain:<34}SIP proxy (alias)")
         print(f"    {'pstn.' + base_domain:<34}PSTN gateway")
@@ -5821,7 +5821,7 @@ Type 'registrar <subcommand> help' for more details.
                 print(f"  {yellow('!')} mkcert CA: {yellow('not installed')}")
                 print(f"      Run 'certs trust' to install CA for browser-trusted certificates")
             else:
-                print(f"  {green('●')} mkcert CA: installed (browser-trusted)")
+                print(f"  {green('●')} mkcert CA: trust store not checked")
         else:
             print(f"  {gray('○')} mkcert: not installed")
             print(f"      Install with: sudo apt install mkcert  # or: brew install mkcert")
@@ -5863,15 +5863,17 @@ Type 'registrar <subcommand> help' for more details.
             print("\nThen run 'certs trust' again.")
             return
 
-        print("Installing mkcert CA (this makes certificates browser-trusted)...\n")
+        print("Installing the mkcert CA of root...\n")
         os.system("mkcert -install")
 
         print(f"\n{green('✓')} mkcert CA installed!")
         print("\nNext steps:")
         print("  1. Restart your browser")
-        print("  2. If certificates were generated before CA install, regenerate them:")
-        print("     rm -rf certs/")
-        print("     voipbin> init")
+        print("  2. This installed the CA of root. For your own browser, run as your own user (without sudo):")
+        print("     mkcert -install")
+        print("  3. Self-signed certificates are replaced on the next start. Sign them with your CA:")
+        print('     sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start')
+        print("     Then restart your browser again.")
         print()
 
     def cmd_network(self, args):
@@ -6246,7 +6248,7 @@ Type 'registrar <subcommand> help' for more details.
             else:
                 # not init.sh --force-reinit: it would generate new database
                 # passwords that no longer match an existing volume
-                hint.append("restore certs/ from backups/<timestamp>/ (or start over: sudo ./voipbin clean --all --force)")
+                hint.append("restore certs/ from backups/<timestamp>/config/ (or start over: sudo ./voipbin clean --all --force)")
         raise InstallAbort(1, 2, f"files from a previous init are missing: {', '.join(missing)}",
                            "; ".join(hint) + "; then " + resume_cmd,
                            why="--resume does not re-run init")
@@ -6254,7 +6256,7 @@ Type 'registrar <subcommand> help' for more details.
     def _install_host_notice(self):
         print("  This step changes the host:")
         if self._domain_mode() == "external":
-            print("    - creates the VoIP network interfaces (macvlan/veth) and the compose network")
+            print("    - creates the VoIP network interfaces (veth pairs) and the compose network")
             print("  DNS and certificates stay operator-managed in external mode.")
         else:
             print(f"    - points /etc/resolv.conf at the bundled CoreDNS (backup: /etc/resolv.conf.voipbin-backup)")
@@ -6564,12 +6566,12 @@ Type 'registrar <subcommand> help' for more details.
                     print(f"  A database volume ({volume}) exists but there is no .env.")
                     print("  Its passwords and encryption keys live in the missing .env, so a new")
                     print("  configuration would not match the data. Choose one:")
-                    print("    - restore the .env from a backup: cp backups/<timestamp>/.env .env")
+                    print("    - restore the .env from a backup: cp backups/<timestamp>/config/.env .env")
                     if self._komodo_mode(project_dir) != "none":
                         print("      (and .env.komodo: cp backups/<timestamp>/config/.env.komodo .env.komodo)")
                     print("    - or delete the old data first: sudo ./voipbin clean --volumes --force")
                     raise InstallAbort(1, 0, f"database volume {volume} exists without .env",
-                                       "restore .env from backups/<timestamp>/ or sudo ./voipbin clean --volumes --force")
+                                       "restore .env from backups/<timestamp>/config/ or sudo ./voipbin clean --volumes --force")
                 if opts["resume"]:
                     raise InstallAbort(1, 0, "nothing to resume (no .env)", "sudo ./voipbin install")
             elif (self._komodo_mode(project_dir) != "none"
