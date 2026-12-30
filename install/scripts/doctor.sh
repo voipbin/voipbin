@@ -759,7 +759,7 @@ check_containers() {
     elif [[ ${#optional[@]} -gt 0 ]]; then
         # Optional feature, not a fault: warn without a FIX line (FIX lines
         # are recovery commands).
-        doctor_result containers warn "optional feature not configured: ${optional[*]} restarts until TTS credentials are added to .env${notes}"
+        doctor_result containers warn "optional feature not configured: ${optional[*]} restarts until a Google Cloud key file is set (GOOGLE_APPLICATION_CREDENTIALS in .env; on a Komodo install in the Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS)${notes}"
     elif [[ "$known" -gt 0 ]]; then
         doctor_result containers pass "all $total containers running${notes}"
     else

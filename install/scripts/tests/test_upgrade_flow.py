@@ -508,6 +508,9 @@ r = verify_run(default_install)
 expect("C18 missing healthcheck binary and TTS without credentials are not faults", r, 0, 0,
        ("2 containers have no healthcheck binary (known, not a fault)",
         "voipbin-tts-mgr: optional feature not configured"))
+check("C18 ... the TTS hint names the Komodo Variable",
+      "Google Cloud key file: GOOGLE_APPLICATION_CREDENTIALS in .env; on a Komodo install in the Komodo "
+      "Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS" in r.out, r.out)
 check("C18 ... each notice once", r.out.count("known, not a fault") == 1 and r.out.count("optional feature") == 1, r.out)
 
 # restart loops

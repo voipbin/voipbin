@@ -1257,3 +1257,31 @@ redis_env() {
 @test "database wait: main() reports the cause on the result line and exits 1" {
     grep -qF 'wait_for_database || { emit_db_wait_error; exit 1; }' "$SCRIPTS_DIR/start.sh"
 }
+
+# =============================================================================
+# Messages that name where a value lives, on both install kinds
+# =============================================================================
+
+@test "summary says a Komodo install keeps the RabbitMQ credentials in .env.komodo" {
+    local line
+    line="$(grep 'RabbitMQ:      http' "$SCRIPTS_DIR/start.sh")"
+
+    run eval "$line"
+
+    [[ "$output" == *'see .env, or .env.komodo on a Komodo install'* ]]
+}
+
+@test "unhealthy-service notice names the Komodo Variable of the Google key file" {
+    load_common
+    sed -n '/# Show any unhealthy\/restarting services/,/^    fi$/p' "$SCRIPTS_DIR/start.sh" \
+        > "$TEST_TEMP_DIR/issues.sh"
+    { echo 'show_issues() {'; cat "$TEST_TEMP_DIR/issues.sh"; echo '}'; } > "$TEST_TEMP_DIR/issues.fn"
+    source "$TEST_TEMP_DIR/issues.fn"
+    mock_command_script "docker" 'echo "voipbin-tts-mgr Restarting"'
+
+    run show_issues
+
+    [[ "$status" -eq 0 ]]
+    local flat="${output//$'\n'/ }"
+    [[ "$flat" == *'GOOGLE_APPLICATION_CREDENTIALS in .env; on a Komodo install in the Komodo'*'Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS'* ]]
+}

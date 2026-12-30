@@ -1144,6 +1144,9 @@ exit 0'
     run main --yes
 
     [[ "$status" -eq 0 ]]
+    # the next steps name where a Komodo install keeps the Google key file path
+    [[ "$output" == *"Once Komodo is set up, change the Google key file path in the"* ]]
+    [[ "$output" == *"Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS, not in .env."* ]]
     [[ -f "$TEST_TEMP_DIR/.env" ]]
     [[ -f "$TEST_TEMP_DIR/certs/sip.voipbin.test/fullchain.pem" ]]
     [[ -f "$TEST_TEMP_DIR/certs/api/cert.pem" ]]
