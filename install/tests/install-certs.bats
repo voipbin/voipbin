@@ -284,6 +284,57 @@ exit 0'
     [[ "$output" == *'Restarting web-proxy'* ]]
 }
 
+# komodo_recreate <komodo-mode> <COMPOSE_PROFILES> <running service>...
+# Runs recreate_services with compose stubbed; the calls land in compose.log.
+komodo_recreate() {
+    local mode="$1" profiles="$2"
+    shift 2
+    load_install_certs_functions
+    create_env_file "COMPOSE_PROFILES=$profiles"
+    mock_command_script "docker" "printf '%s\\n' $*"
+    eval "komodo_mode() { echo $mode; }"
+    compose_exec() { echo "$*" >> "$TEST_TEMP_DIR/compose.log"; }
+    run recreate_services
+    [[ "$status" -eq 0 ]]
+}
+
+@test "with Komodo, a web-proxy install brings web-proxy back after the recreate and restarts it" {
+    komodo_recreate adopted web-proxy api-manager hook-manager web-proxy
+
+    [[ "$(cat "$TEST_TEMP_DIR/compose.log")" == "rm -sf api-manager hook-manager
+up -d api-manager hook-manager web-proxy
+restart web-proxy" ]]
+}
+
+@test "with Komodo, a web-proxy install that already lost web-proxy gets it back" {
+    komodo_recreate adopted internal-dns,web-proxy api-manager hook-manager
+
+    [[ "$(cat "$TEST_TEMP_DIR/compose.log")" == "rm -sf api-manager hook-manager
+up -d api-manager hook-manager web-proxy
+restart web-proxy" ]]
+}
+
+@test "with Komodo, an install without the web-proxy profile does not start web-proxy" {
+    komodo_recreate adopted internal-dns api-manager hook-manager
+
+    [[ "$(cat "$TEST_TEMP_DIR/compose.log")" == "rm -sf api-manager hook-manager
+up -d api-manager hook-manager" ]]
+}
+
+@test "without Komodo, the recreate of a web-proxy install is unchanged" {
+    komodo_recreate none web-proxy api-manager hook-manager web-proxy
+
+    [[ "$(cat "$TEST_TEMP_DIR/compose.log")" == "rm -sf api-manager hook-manager
+up -d api-manager hook-manager
+restart web-proxy" ]]
+}
+
+@test "with Komodo, nothing is started on a web-proxy install when api-manager is not running" {
+    komodo_recreate adopted web-proxy db
+
+    [[ ! -f "$TEST_TEMP_DIR/compose.log" ]]
+}
+
 @test "recreate_services ignores same-named containers from other compose projects" {
     load_install_certs_functions
     # Regression: a foreign stack's voipbin-api-mgr/voipbin-kamailio containers

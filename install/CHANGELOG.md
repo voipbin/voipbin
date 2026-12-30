@@ -83,6 +83,7 @@ records where this directory came from.)
 - After a call was rejected, or cancelled before it was answered, Kamailio could process the same message over and over and write a large amount of log. The pinned `voip-kamailio` image is updated to a build that stops this. Existing installs get it with `sudo ./voipbin update all`, which recreates Kamailio, so SIP and browser connections drop briefly.
 - On the Talk web softphone, putting a call on hold and then resuming it could end the call, whether Talk placed or received the call. The pinned `square-talk` image is updated to a build that fixes this. Existing installs get it with `sudo ./voipbin update all`; reload Talk tabs that are already open without the browser cache (Ctrl+Shift+R), because an open tab keeps running the old version. Tested with Chromium.
 - The install documentation (the READMEs, `install/CLAUDE.md` and the comments in `.env.template`) is corrected to match how the install actually behaves. In particular, the host needs `jq` and PyYAML, and after a guided install you have to back up `.env.komodo` together with `.env`.
+- On an install made with `sudo ./voipbin install` that uses the web reverse proxy, `install-certs.sh` (also as a certbot deploy hook) removed the proxy and the web apps while it recreated `api-manager` and `hook-manager`: no web name answered and the command ended with `status=error`. It now creates them again. If your install is in that state, run `install-certs.sh` again or `sudo ./voipbin start`.
 
 ### Upgrade notes
 

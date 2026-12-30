@@ -387,6 +387,9 @@ name) and answers `404` to the rest, never requests certificates
 request URIs (a KakaoTalk webhook URL carries a secret). conversation-manager
 gets `HOOK_PUBLIC_BASE_URL=https://hook.<d>` from the compose file.
 hook-manager is also published on `127.0.0.1:8480` for an operator's own proxy.
+With Komodo, removing a service also removes the services that depend on it,
+so `install-certs.sh` names `web-proxy` again when it recreates `api-manager`
+and `hook-manager` on an install whose `COMPOSE_PROFILES` has `web-proxy`.
 An install from before this change needs the compose lines before
 `setup-host.sh` adds the site (CHANGELOG.md).
 
