@@ -91,7 +91,7 @@ The [guided install](install/README.md#guided-install-sudo-voipbin-install) runs
 <summary><b>Requirements</b></summary>
 
 - Docker Engine with Docker Compose v2 (2.24.4 or newer for the guided install), a multi-core machine with a few GB of free memory, and 15 GiB or more of free disk (3 GiB is the hard minimum).
-- The installer also needs `curl`, `openssl`, `python3`, and `ss` (iproute2) on the host.
+- The installer also needs `curl`, `openssl`, `jq`, `python3` with PyYAML (`python3-yaml`), and `ss` (iproute2) on the host.
 - Internal mode uses mkcert certificates; `setup-host.sh` installs mkcert with apt if it is missing. On a distribution without apt, install mkcert first.
 - External mode needs a directly routable host (on-prem server, corporate LAN, or a cloud environment with multiple routable IPs) with separate IP addresses for the host, Kamailio, and RTPEngine. A single-public-IP cloud VM behind NAT is not supported yet.
 - File storage, knowledge bases, text-to-speech playback and transcription need a Google Cloud project and service-account key; AWS credentials or local speech sidecars do not replace the key file for speech. Call interpretation needs the same key file, a Google API key for translation, and an ElevenLabs key for the translated speech by default; for English and Spanish listeners the translated speech can run on the optional local speech sidecar instead.
