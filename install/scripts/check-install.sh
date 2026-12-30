@@ -122,7 +122,7 @@ check_services() {
     fi
     local detail="running=$running/$expected, none unhealthy"
     [[ "$known" -gt 0 ]] && detail="running=$running/$expected, $known with no healthcheck binary (known, not a fault)"
-    [[ ${#optional[@]} -gt 0 ]] && detail+="; optional feature not configured: ${optional[*]} (add TTS credentials to .env to enable)"
+    [[ ${#optional[@]} -gt 0 ]] && detail+="; optional feature not configured: ${optional[*]} (to enable, set GOOGLE_APPLICATION_CREDENTIALS to a Google Cloud key file in .env; on a Komodo install in the Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS)"
     check_result services pass "$detail"
 }
 

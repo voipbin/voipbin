@@ -3332,8 +3332,9 @@ class VoIPBinCLI:
         endpoint_services = {
             **web_endpoints,
             # Credentials are never printed here: they live in .env.
-            "mq": ("RabbitMQ", "http://localhost:15672", "credentials: see .env"),
-            "db": ("MySQL", "localhost:3306", "credentials: see .env"),
+            "mq": ("RabbitMQ", "http://localhost:15672",
+                   "credentials: see .env, or .env.komodo on a Komodo install"),
+            "db": ("MySQL", "localhost:3306", "credentials: see .env, or .env.komodo on a Komodo install"),
         }
 
         # SIP/VoIP endpoints (shown separately)
@@ -6710,7 +6711,9 @@ Type 'registrar <subcommand> help' for more details.
             ok, summary, optional, failures = self._install_wait_and_verify(project_dir)
             for name in optional:
                 print(f"  {yellow('!')} {name}: optional feature not configured "
-                      "(add TTS provider credentials to .env, then 'sudo ./voipbin start')")
+                      "(set GOOGLE_APPLICATION_CREDENTIALS to a Google Cloud key file in .env; "
+                      "on a Komodo install in the Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS; "
+                      "then 'sudo ./voipbin start')")
             if not ok:
                 for name, why in failures:
                     print(f"  {red('x')} {name}: {why}")
@@ -6779,7 +6782,9 @@ Type 'registrar <subcommand> help' for more details.
             print(f"                  check health anytime: sudo ./voipbin doctor")
             print(f"                  undo host changes: sudo ./voipbin clean --dns / --network")
             if optional:
-                print(f"  TTS             add provider credentials to .env, then 'sudo ./voipbin start'")
+                print("  TTS             set GOOGLE_APPLICATION_CREDENTIALS to a Google Cloud key file in .env;")
+                print("                  on a Komodo install in the Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS;")
+                print("                  then 'sudo ./voipbin start'")
             print(f"  PSTN            ready: customer verified, admin permission 33, unlimited plan, outbound whitelist all countries")
             print(f"                  see README 'Connecting a PSTN Carrier'; narrow the whitelist countries and note the 33 permission scope there")
             if not pw_path:
@@ -6920,18 +6925,19 @@ Type 'registrar <subcommand> help' for more details.
             if clean_images:
                 print("  - the docker images of this stack")
             if purge:
-                print("  - generated files: .env (passwords and encryption keys), certs/, config/coredns,")
-                print("    docker-compose.yml, versions.lock, version pins and the install marker")
+                print("  - generated files: .env (settings and any passwords and keys kept in it), certs/,")
+                print("    config/coredns, docker-compose.yml, versions.lock, version pins and the install marker")
                 if clean_mode != "none":
-                    print("  - Komodo: its containers and data, the periphery service, .env.komodo and the Komodo variables")
+                    print("  - Komodo: its containers and data, the periphery service, .env.komodo (passwords and keys) and the Komodo variables")
             if teardown_network:
                 print("  - the VoIP network interfaces")
             if teardown_dns:
                 print("  - the DNS configuration (resolv.conf is restored)")
             print("  backups/ is not touched.")
             if purge and not clean_volumes:
-                print(yellow("  WARNING: the database volume stays, but its passwords and encryption keys are in .env."))
-                print(yellow("           Keep a copy of .env (or use --volumes too), or the data cannot be used again."))
+                print(yellow("  WARNING: the database volume stays, but its passwords and encryption keys will be removed."))
+                print(yellow("           They are stored in .env, or in .env.komodo on a Komodo install. Without them the"))
+                print(yellow("           data cannot be used again. Run 'sudo ./voipbin backup' first, or use --volumes too."))
             if "--force" not in args:
                 if not sys.stdin.isatty():
                     print(red("Refusing to delete without confirmation: re-run with --force (non-interactive)."))
@@ -7873,7 +7879,9 @@ Type 'registrar <subcommand> help' for more details.
                 print(f"  {yellow('!')} {len(verdict['known'])} containers have no healthcheck binary (known, not a fault)")
             for name in verdict["optional"]:
                 print(f"  {yellow('!')} {name}: optional feature not configured "
-                      "(add or check the TTS provider credentials in .env, then 'sudo ./voipbin start')")
+                      "(check the Google Cloud key file: GOOGLE_APPLICATION_CREDENTIALS in .env; "
+                      "on a Komodo install in the Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS; "
+                      "then 'sudo ./voipbin start')")
         for name, why in komodo_bad:
             print(f"  {red('✗')} {name}: {why}")
 

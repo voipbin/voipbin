@@ -718,12 +718,32 @@ def test_clean_requires_confirmation(cli_module, tmp_dir, stub_bin, log_path):
         sys.stdin = orig_stdin
     assert cli.last_rc == 1 and "Aborted" in out, out
     assert "DOCKER:" not in stub_log(log_path)
+    # a Komodo install's purge list: no --force and no terminal, so it lists and refuses
+    cls = cli_module.VoIPBinCLI
+    orig_mode = cls._komodo_mode
+    cls._komodo_mode = lambda self, project_dir=None: "adopted"
+    try:
+        rc, listing = run_main(cli_module, ["clean", "--purge"], stdin_text="")
+    finally:
+        cls._komodo_mode = orig_mode
+    assert rc == 1, (rc, listing)
+    assert ".env.komodo (passwords and keys) and the Komodo variables" in listing, listing
+    for name in (".env", "docker-compose.yml", "versions.lock"):
+        assert os.path.exists(os.path.join(project_dir, name)), name
+    assert "DOCKER:" not in stub_log(log_path), stub_log(log_path)
     # --purge --force: the purge list matches clean.sh (compose, lock, marker)
     rc, out = run_main(cli_module, ["clean", "--purge", "--force"], stdin_text="")
     assert rc == 0, (rc, out)
     for name in (".env", "docker-compose.yml", "versions.lock", ".voipbin-installed"):
         assert not os.path.exists(os.path.join(project_dir, name)), name
     assert "WARNING: the database volume stays" in out, out
+    screen = " ".join(out.split())
+    assert "its passwords and encryption keys will be removed." in screen, out
+    assert "They are stored in .env, or in .env.komodo on a Komodo install." in screen, out
+    assert "Without them the data cannot be used again." in screen, out
+    assert "Run 'sudo ./voipbin backup' first, or use --volumes too." in screen, out
+    assert ".env (settings and any passwords and keys kept in it)" in screen, out
+    assert ".env (passwords and encryption keys)" not in screen, out
     # every screen of --volumes names the same data, and only this stack's
     def flat(text):
         return " ".join(text.split())
@@ -842,6 +862,33 @@ def test_install_has_no_provider_key_step(cli_module, tmp_dir, stub_bin, log_pat
     finally:
         (cls._install_wait_and_verify, cli_module.INSTALL_REACHABILITY_URLS) = orig
     print("ok test_install_has_no_provider_key_step")
+
+
+def test_install_tts_hints_name_the_komodo_variable(cli_module, tmp_dir, stub_bin, log_path):
+    """A Komodo install keeps the Google key file path in a Komodo Variable, so both TTS
+    hints of the install (step 6 and the final screen) name it next to .env."""
+    cls = cli_module.VoIPBinCLI
+    orig = (cls._install_wait_and_verify, cli_module.INSTALL_REACHABILITY_URLS)
+    cli_module.INSTALL_REACHABILITY_URLS = ()
+    cls._install_wait_and_verify = lambda self, d: (True, "3 containers", ["voipbin-tts-mgr"], [])
+    try:
+        project_dir = fresh_project(tmp_dir, "p_ttshint")
+        install_docker_stub(stub_bin, log_path)
+        write_install_stubs(project_dir, tmp_dir)
+        rc, out = run_main(cli_module, ["install", "--yes", "--admin-email", "admin@example.com",
+                                        "--mode", "internal"], stdin_text="")
+    finally:
+        (cls._install_wait_and_verify, cli_module.INSTALL_REACHABILITY_URLS) = orig
+    assert rc == 0, (rc, out)
+    lines = out.splitlines()
+    step = [l for l in lines if "optional feature not configured" in l]
+    start = [i for i, l in enumerate(lines) if l.startswith("  TTS ")]
+    assert len(step) == 1 and len(start) == 1, out
+    for text in (step[0], " ".join(lines[start[0]:start[0] + 3])):
+        text = " ".join(text.split())
+        assert "Google Cloud key file in .env; on a Komodo install in the Komodo Variable " \
+               "VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS" in text, out
+    print("ok test_install_tts_hints_name_the_komodo_variable")
 
 
 def test_install_entry_guards(cli_module, tmp_dir, stub_bin, log_path):
@@ -1521,7 +1568,9 @@ if [[ "$1 $2" == "compose ps" ]]; then printf "voipbin-db\\tUp 5 minutes\\nvoipb
         reset_docker_stub(stub_bin, log_path)
     assert "fake-mq-secret" not in out and "fake-db-secret" not in out, out
     assert "root_password" not in out and "guest" not in out, out
-    assert "credentials: see .env" in out, out
+    for name in ("RabbitMQ", "MySQL"):
+        rows = [line for line in out.splitlines() if name in line and "credentials:" in line]
+        assert rows and all("see .env, or .env.komodo on a Komodo install" in r for r in rows), (name, out)
     assert "fake-openai-key" not in out, out
     assert re.search(r"OPENAI_API_KEY\s+\S*set", out), out
     assert "(TTS/storage disabled)" not in out and "(transcription)" not in out, out
@@ -2563,6 +2612,7 @@ def main():
         test_prepare_customer_command(cli_module, tmp_dir, stub_bin, log_path)
         test_install_marker_rules(cli_module, tmp_dir)
         test_install_has_no_provider_key_step(cli_module, tmp_dir, stub_bin, log_path)
+        test_install_tts_hints_name_the_komodo_variable(cli_module, tmp_dir, stub_bin, log_path)
         test_classify_install_containers(cli_module)
         test_install_verify_timeouts_and_ping(cli_module, tmp_dir)
         test_install_ownership(cli_module, tmp_dir)

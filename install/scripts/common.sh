@@ -1338,7 +1338,7 @@ provision_asterisk_db_user() {
     fi
 
     if [[ ! "$asterisk_db_user" =~ ^[A-Za-z0-9_]{1,32}$ ]]; then
-        log_error "DATABASE_ASTERISK_USERNAME ('$asterisk_db_user') contains characters outside [A-Za-z0-9_] - refusing to run as MySQL root with an unvalidated value. Fix .env."
+        log_error "DATABASE_ASTERISK_USERNAME ('$asterisk_db_user') contains characters outside [A-Za-z0-9_] - refusing to run as MySQL root with an unvalidated value. Fix it (in .env; on a Komodo install in the Komodo Variable VOIPBIN__DATABASE_ASTERISK_USERNAME, not in .env)."
         return 1
     fi
 
@@ -1354,7 +1354,7 @@ provision_asterisk_db_user() {
     # straight into the empty-password rejection below instead.
     asterisk_db_password="${asterisk_db_password:-$root_password}"
     if [[ -z "$asterisk_db_password" || "$asterisk_db_password" == *"'"* || "$asterisk_db_password" == *'\'* ]]; then
-        log_error "DATABASE_ASTERISK_PASSWORD is empty or contains a quote/backslash character - refusing to run as MySQL root with an unvalidated value. Fix .env."
+        log_error "DATABASE_ASTERISK_PASSWORD is empty or contains a quote/backslash character - refusing to run as MySQL root with an unvalidated value. Fix it (in .env; on a Komodo install in the Komodo Variable VOIPBIN__DATABASE_ASTERISK_PASSWORD, not in .env)."
         return 1
     fi
 

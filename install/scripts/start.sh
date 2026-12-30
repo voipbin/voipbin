@@ -964,7 +964,9 @@ main() {
         done
         echo ""
         log_info "Many images have no healthcheck binary, so 'unhealthy' is often a known,"
-        log_info "harmless state; tts-manager restarts until TTS credentials are added to .env."
+        log_info "harmless state; tts-manager restarts until a Google Cloud key file is set"
+        log_info "(GOOGLE_APPLICATION_CREDENTIALS in .env; on a Komodo install in the Komodo"
+        log_info "Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS)."
         log_info "Run 'sudo ./voipbin doctor' to see which ones need attention."
     fi
 
@@ -995,7 +997,7 @@ main() {
         echo "  Talk:          http://talk.${base_domain}:3005"
         echo "  API Manager:   https://api.${base_domain}:8443"
     fi
-    echo "  RabbitMQ:      http://localhost:15672 (credentials: see .env)"
+    echo "  RabbitMQ:      http://localhost:15672 (credentials: see .env, or .env.komodo on a Komodo install)"
     echo ""
     if [ "${WEB_REVERSE_PROXY:-false}" != "true" ]; then
         echo "  NOTE: If you see ERR_CERT_AUTHORITY_INVALID, visit"

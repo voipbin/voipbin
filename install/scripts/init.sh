@@ -1377,6 +1377,8 @@ EOF
     echo ""
     log_info "Next steps:"
     echo "  1. (Optional) Edit .env to add your API keys (GCP, OpenAI, etc.)"
+    echo "     Once Komodo is set up, change the Google key file path in the"
+    echo "     Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS, not in .env."
     echo "  2. Run: voipbin> start"
     echo ""
 

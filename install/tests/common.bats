@@ -951,6 +951,7 @@ exit 0
 
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"DATABASE_ASTERISK_USERNAME"* ]]
+    [[ "$output" == *"Fix it (in .env; on a Komodo install in the Komodo Variable VOIPBIN__DATABASE_ASTERISK_USERNAME, not in .env)."* ]]
     [[ ! -f "$log_file" ]]
 }
 
@@ -966,6 +967,7 @@ exit 0
 
     [[ "$status" -ne 0 ]]
     [[ "$output" == *"DATABASE_ASTERISK_PASSWORD"* ]]
+    [[ "$output" == *"Fix it (in .env; on a Komodo install in the Komodo Variable VOIPBIN__DATABASE_ASTERISK_PASSWORD, not in .env)."* ]]
     [[ ! -f "$log_file" ]]
 }
 

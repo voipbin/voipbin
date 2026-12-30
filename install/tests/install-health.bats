@@ -148,6 +148,7 @@ run_check() {
     run_check
     [[ "$output" == *'CHECK services: pass running=3/3'* ]]
     [[ "$output" == *'optional feature not configured: voipbin-tts-mgr'* ]]
+    [[ "$output" == *'in .env; on a Komodo install in the Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS'* ]]
 }
 
 @test "check-install: another restarting service still fails services" {
@@ -201,6 +202,7 @@ run_doctor() {
     stub_docker_doctor_containers 'voipbin-db\trunning\tUp 5 minutes (healthy)\nvoipbin-tts-mgr\trestarting\tRestarting (1) 2 seconds ago\n' '' 'Check TTS provider credentials'
     run_doctor
     [[ "$output" == *'DOCTOR containers: warn optional feature not configured: voipbin-tts-mgr'* ]]
+    [[ "$output" == *'in .env; on a Komodo install in the Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS'* ]]
     [[ "$output" != *'FIX containers:'* ]]
 }
 
