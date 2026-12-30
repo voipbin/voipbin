@@ -1935,7 +1935,7 @@ db_wait_report() {
             log_error "MySQL is running but refuses the root password. Running the command again does not fix this."
             log_error "Either MYSQL_ROOT_PASSWORD differs from the one the existing database volume was created with,"
             log_error "or the first initialization was interrupted. If you have the original password, set MYSQL_ROOT_PASSWORD back to it"
-            log_error "(in .env; on a Komodo install in the Komodo Variable VOIPBIN__MYSQL_ROOT_PASSWORD, not in .env), then run: sudo ./voipbin start (guided install: sudo ./voipbin install --resume)"
+            log_error "(in .env; on a Komodo install in the Komodo Variable VOIPBIN__MYSQL_ROOT_PASSWORD, not in .env), then run: sudo ./voipbin start (if the guided install did not finish: sudo ./voipbin install --resume)"
             log_error "Only if none of this install's data is needed (this DELETES the MySQL, PostgreSQL and ClickHouse databases, call recordings, Redis and RabbitMQ data):"
             log_error "sudo ./voipbin clean --volumes, then start again."
             ;;
