@@ -4,7 +4,7 @@
   "target_commit": "fce50d645ffd54b2c96e45da685e71a031fa44ef",
   "target_commit_desc": "Webchat message flow after session flow (2026-12-21)",
   "dbscheme_monorepo_commit": "fce50d645ffd54b2c96e45da685e71a031fa44ef",
-  "generated": "2026-12-29T08:35:21.579273Z",
+  "generated": "2026-12-29T18:52:38.231417Z",
   "generated_by": "scripts/generate-versions-lock.sh and scripts/bump-image-digest.sh",
   "images": {
     "voipbin/bin-agent-manager": "sha256:9f4a944f722cee59f20f4d45548cd2e96585d03ff6dc834bb9637ecdc4886418",
@@ -52,7 +52,7 @@
     "voipbin/voip-asterisk-conference": "sha256:8b2618e6f8440c3986a279e62f5ee8f327e4643f2f38604be30847384e01453f",
     "voipbin/voip-asterisk-proxy": "sha256:d5403339c275fafed6a9ac731ddc2de6b3d086525b835477e376d237a44412b5",
     "voipbin/voip-asterisk-registrar": "sha256:b29d87ab02fb35af54bcb8ff8ca8cc13a4aa8e7fcaf61ccb5fea00ab655db6dd",
-    "voipbin/voip-kamailio": "sha256:4e3fe7fa1084aa60032385d2a7b59bb4ca53317bd70c1a3293081b5a1ca8024c",
+    "voipbin/voip-kamailio": "sha256:0a4739d9e1f6e95e53c314d29eacb1d70b59e258bc49d18bb40001096bce1179",
     "voipbin/voip-kamailio-proxy": "sha256:6ed8b727b58e90d5df1968e16c3a1fbdcb22d4a7472463ec0955267872bd46f2",
     "voipbin/voip-rtpengine": "sha256:183af3267c5b0ff9cbddd18a476f08b8cb2f04400c5ef6cc2f7b208421821198"
   },
@@ -102,13 +102,13 @@
     "voipbin/voip-asterisk-conference": "6f09a599a3e662599fcda518bb705edc95de7752",
     "voipbin/voip-asterisk-proxy": "25b27ff8ebeda15c04b2b7b3bf558bdfd206d23b",
     "voipbin/voip-asterisk-registrar": "6f09a599a3e662599fcda518bb705edc95de7752",
-    "voipbin/voip-kamailio": "03ea69103d2529624a629e56366ea8c625165823",
+    "voipbin/voip-kamailio": "84b2870149dda060cae7b47b1047f9450edf0240",
     "voipbin/voip-kamailio-proxy": "98c907f3ed91696ae45fcb31aa9b60ed8abb29d9",
     "voipbin/voip-rtpengine": "d105ecb06e7fc177f938078bab9365d36904de6b"
   },
   "note_separate_repos": [
     "square-*",
-    "square-admin and voip-* (asterisk/kamailio/rtpengine) are not built from a monorepo service directory, so generate-versions-lock.sh does not resolve them and keeps their current pins. Updated 2026-12-22 with scripts/bump-image-digest.sh, one image at a time: voip-asterisk-call, voip-kamailio and voip-rtpengine are pinned to the registry tag named after their monorepo-voip commit and square-admin to the tag named after its monorepo-javascript commit, never to :latest (image_source_tags records that commit). square-admin was updated again the same way on 2026-12-23 and 2026-12-24. voip-asterisk-call and voip-kamailio were updated the same way on 2026-12-29, and voip-asterisk-call once more later that day. square-meet, square-talk, voip-asterisk-conference and voip-asterisk-registrar keep their pins of 2026-12-10 because their source directories have no newer commits that change the image. These images are built by separate pipelines, so the link from commit to digest rests on the tag name.",
+    "square-admin and voip-* (asterisk/kamailio/rtpengine) are not built from a monorepo service directory, so generate-versions-lock.sh does not resolve them and keeps their current pins. Updated 2026-12-22 with scripts/bump-image-digest.sh, one image at a time: voip-asterisk-call, voip-kamailio and voip-rtpengine are pinned to the registry tag named after their monorepo-voip commit and square-admin to the tag named after its monorepo-javascript commit, never to :latest (image_source_tags records that commit). square-admin was updated again the same way on 2026-12-23 and 2026-12-24. voip-asterisk-call and voip-kamailio were updated the same way on 2026-12-29, voip-asterisk-call once more later that day, and voip-kamailio once more on 2026-12-30. square-meet, square-talk, voip-asterisk-conference and voip-asterisk-registrar keep their pins of 2026-12-10 because their source directories have no newer commits that change the image. These images are built by separate pipelines, so the link from commit to digest rests on the tag name.",
     "bin-transcribe-localstt and bin-tts-localtts (the local speech sidecars, started only with the local-stt and local-tts compose profiles) are not built from a monorepo service directory: they are version-tagged images (their image_source_tags value is that version, not a commit), and generate-versions-lock.sh keeps their current pin"
   ]
 }
