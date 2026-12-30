@@ -1521,8 +1521,8 @@ If you go back to a release from before this `rag-manager` build, keep only `rag
 
    ```bash
    previous="$(git log --reverse --format=%H -S'sha256:bab07f76308fc0e0651fb58d23150a317b804b675353499a4d14695b52c3fbff' -- versions.lock.dist | head -n 1)^"
-   git checkout "$previous" -- docker-compose.yml.dist versions.lock.dist scripts/
-   COMPOSE_FILE="$PWD/docker-compose.yml" bash scripts/sync-compose-images.sh
+   git checkout "$previous" -- docker-compose.yml.dist versions.lock.dist scripts/ &&
+     COMPOSE_FILE="$PWD/docker-compose.yml" bash scripts/sync-compose-images.sh
    sed -i 's|voipbin/bin-rag-manager@sha256:[0-9a-f]*|voipbin/bin-rag-manager@sha256:bab07f76308fc0e0651fb58d23150a317b804b675353499a4d14695b52c3fbff|' docker-compose.yml
    grep 'bin-rag-manager@' docker-compose.yml
    ```
