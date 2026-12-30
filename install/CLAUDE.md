@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-This is the **VoIPBin sandbox** - a Docker Compose development environment for running the complete VoIPBin CPaaS (Communications Platform as a Service) stack locally. It orchestrates 35 of VoIPBin's 36 backend Go microservices (`bin-sentinel-manager` needs a Kubernetes API and stays out of this Compose-based install) along with the SIP/media stack and supporting infrastructure — around 56 containers total. See README.md's [System Requirements](README.md#system-requirements) for the full breakdown.
+This is the **VoIPBin sandbox** - a Docker Compose development environment for running the complete VoIPBin CPaaS (Communications Platform as a Service) stack locally. It orchestrates 35 of VoIPBin's 36 backend Go microservices (`bin-sentinel-manager` is not part of this Compose-based install) along with the SIP/media stack and supporting infrastructure — about 55 containers total. See README.md's [System Requirements](README.md#system-requirements) for the full breakdown.
 
 ## Guardrails (Do Not)
 
@@ -26,15 +26,20 @@ This is the **VoIPBin sandbox** - a Docker Compose development environment for r
 ## Quick Start
 
 ```bash
-# One command to start everything
+# First time only: generate .env and certificates, then the single sudo command.
+# On an install that already has .env, "init.sh --yes" replaces its secrets.
+./scripts/init.sh --yes
+sudo ./scripts/setup-host.sh
+
+# Start everything
 ./scripts/start.sh
 ```
 
-The `start.sh` script handles everything:
-- Environment initialization (generates .env and certificates if missing)
+The `start.sh` script handles everything after that:
+- Environment checks (stops when `.env` is missing; in internal mode it replaces self-signed certificates with mkcert ones)
 - Database startup and schema migration
 - Starting all services
-- VoIP network interface setup (prompts for sudo password)
+- VoIP network interface check (run as root it calls `setup-host.sh` itself when something is missing; as a normal user it stops and names that command)
 - Creating test account and extensions (opt-in, see [Test Data Setup](#test-data-setup))
 
 ### Step-by-Step Alternative
@@ -42,7 +47,8 @@ The `start.sh` script handles everything:
 ```bash
 ./scripts/init.sh              # 1. Generate .env, certificates, docker-compose.yml
 nano .env                      # 2. Add your API keys (GCP, OpenAI, etc.)
-./scripts/start.sh             # 3. Start all services (test data seeding is opt-in)
+sudo ./scripts/setup-host.sh   # 3. Host setup (mkcert, DNS, network interfaces)
+./scripts/start.sh             # 4. Start all services (test data seeding is opt-in)
 ```
 
 ### docker-compose.yml.dist vs docker-compose.yml
@@ -79,7 +85,7 @@ show <rev>:<path>` resolves `<path>` from the repo ROOT rather than the
 cwd (unlike `git log`/`git diff`'s pathspecs), so it fails from inside
 `install/` with "exists, but not '<bare-name>'".
 `init.sh` also detects this itself (existing `.env` + missing `docker-compose.yml`)
-and prints this same guidance instead of silently copying `.dist`, but
+and prints this same guidance before it copies `.dist` as a placeholder, but
 doing it proactively is safer than relying on that reminder firing at the
 right time.
 
@@ -108,7 +114,7 @@ Recover the real pre-pull file (run these from this `install/` directory):
 commit that DELETED it, then `git show <commit>^:./versions.lock >
 versions.lock` (same `^`/`./` caveats as the `docker-compose.yml` recovery
 above apply here too). `init.sh` also detects this itself (existing `.env`
-+ missing `versions.lock`) and prints this same guidance.
++ missing `versions.lock`) and prints this same guidance before it copies `.dist` as a placeholder.
 
 ### Other Useful Commands
 
@@ -119,22 +125,24 @@ above apply here too). `init.sh` also detects this itself (existing `.env`
 # Stop all services (preserves data)
 ./scripts/stop.sh
 
-# Stop and remove volumes (full reset)
-./scripts/stop.sh --clean
+# Stop and remove volumes (deletes the databases and recordings). Add --purge
+# --network if you install again afterwards. Without a terminal, --force is also needed.
+sudo ./voipbin clean --volumes
 
-# Stop and teardown VoIP network interfaces
-./scripts/stop.sh --network
+# Tear down the VoIP network interfaces (also removes the containers)
+sudo ./voipbin clean --network
 
-# Stop and remove DNS configuration
-sudo ./scripts/stop.sh --dns
+# Remove the DNS configuration (also removes the containers)
+sudo ./voipbin clean --dns
 
-# Full cleanup: volumes + network + DNS
-sudo ./scripts/stop.sh --all
+# Full cleanup, deletes all data: volumes, images, network, DNS and generated files
+sudo ./voipbin clean --all
 
 # View logs for a specific service
 docker compose logs -f api-manager
 
-# Start specific services only
+# Start specific services only (after a guided install run
+# "export COMPOSE_ENV_FILES=.env,.env.komodo" before any docker compose command)
 docker compose up -d db redis rabbitmq
 
 # Verify .env.template and init.sh stayed in sync after editing either
@@ -154,7 +162,7 @@ docker compose up -d db
 ./scripts/init_database.sh
 
 # Access MySQL directly (for debugging only)
-docker exec -it voipbin-db mysql -uroot -p"$(grep MYSQL_ROOT_PASSWORD .env | cut -d= -f2)" bin_manager
+docker exec -it voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager'
 ```
 
 The `init_database.sh` script's `main()`:
@@ -256,8 +264,9 @@ the exact recovery command for every failure (see "Install doctor" below).
 `setup-host.sh` owns every host mutation: mkcert package + CA trust
 (internal only, with the two-pass CAROOT handoff), Corefile + DNS setup
 (internal only), the compose default docker network on fresh hosts, and
-the VoIP network interfaces (both modes — internal veth pairs, VOIP-1331,
-plus external macvlan for pinned hosting-provider IPs). It is idempotent;
+the VoIP network interfaces (both modes: internal veth pairs, VOIP-1331,
+plus secondary external addresses on the host's network interface; pinned
+hosting-provider IPs are left to the operator). It is idempotent;
 each step probes current state and logs a skip.
 
 ### Result-line grammar
@@ -280,7 +289,9 @@ Failure shape for the first, second, third and fifth:
 `CHECK <name>: pass|fail|skip <detail>` lines above it.
 
 Exit codes: `0` success; `1` validation/user error; `2` environment error.
-`check-install.sh` exits `0` only when every check passes.
+`check-install.sh` exits `0` only when no check fails (skips do not count).
+On an install managed by Komodo, `start.sh` and `install-certs.sh` also exit
+`21` when Komodo is unavailable.
 
 ### Install doctor (diagnose and prescribe)
 
@@ -309,7 +320,8 @@ shape, so parsers must handle all three status values.
 The base domain is baked into database state (extension SIP realms are
 `{customer_id}.reg.<domain>`), so `init.sh` refuses a mode or domain
 switch on an existing `.env`. Escape hatches: full reset
-(`./scripts/clean.sh --volumes --purge`, always the combined form — this also
+(`sudo ./voipbin clean --volumes --purge --network`, plus `--dns` when you switch
+from internal to external mode; always combine `--volumes` and `--purge`. This also
 removes the live `docker-compose.yml`/`versions.lock`, re-copied fresh from
 `docker-compose.yml.dist`/`versions.lock.dist` on the next `init.sh` run) or
 `init.sh --force-reinit` (rewrites `.env`/certs/Corefile, never the database
@@ -321,7 +333,11 @@ API and recreate `registrar-manager`, `api-manager`, `hook-manager`,
 `--mode` is refused when it would silently target a different mode or
 domain than the existing install. An internal-to-external `--force-reinit`
 first requires a clean host (stack down under the old `.env`, then
-`sudo ./scripts/setup-dns.sh --uninstall`).
+`sudo ./scripts/setup-dns.sh --uninstall`). An install managed by Komodo (every
+guided install) refuses to re-initialize, `--force-reinit` included, so there only
+the full reset works. In automation `voipbin clean` with `--volumes`, `--images`,
+`--purge` or `--all` needs `--force`: without it and without a terminal it removes
+nothing and exits `1`.
 
 ### External-mode DNS records (operator runbook)
 
@@ -365,7 +381,7 @@ listens on that same host's 80/443.
 - The Caddyfile (`config/caddy/Caddyfile`) is generated once by
   `setup-host.sh`, not regenerated by `start.sh` — it depends only on
   `BASE_DOMAIN`, which `init.sh` refuses to change on an existing install
-  without `--force-reinit` (which reruns `setup-host.sh`), unlike the
+  without `--force-reinit` (run `setup-host.sh` again after that), unlike the
   CoreDNS Corefile's dependency on `HOST_EXTERNAL_IP`.
 - Inside the Caddy container the BYO certificate is read from `/certs`
   (the container's mount point for `./certs`), not the host path — see the
@@ -374,20 +390,23 @@ listens on that same host's 80/443.
 ## Environment Setup
 
 **Prerequisites:**
-- Docker + Docker Compose v2 (2.24.4+ recommended; the test override
-  `docker-compose.test.yml` uses `!reset`/`!override` merge tags)
-- `mkcert` (recommended) - for browser-trusted SSL certificates
+- Docker + Docker Compose v2, 2.24.4 or newer (`doctor` fails below it; the test
+  override `docker-compose.test.yml` uses `!reset`/`!override` merge tags)
+- `jq`, and `python3` with PyYAML (`start.sh` stops without `jq`, the `voipbin` CLI imports PyYAML)
+- `mkcert` (required in internal mode) - for browser-trusted SSL certificates.
+  `setup-host.sh` installs it; to install it yourself:
   ```bash
   sudo apt install mkcert && mkcert -install
   ```
 
-The `./scripts/init.sh` script auto-generates `.env` with detected values. If `mkcert` is installed, it creates browser-trusted certificates. Otherwise, it falls back to self-signed certificates (browser will show warnings).
+The `./scripts/init.sh` script auto-generates `.env` with detected values. If `mkcert` is installed, it creates browser-trusted certificates. Otherwise, it falls back to self-signed certificates, which `start.sh` replaces with mkcert ones in internal mode.
 
 ### Encryption keys for stored secrets
 
 `MCP_SECRET_ENCRYPTION_KEYS` and `ENGINE_BASE_KEY_ENCRYPTION_KEYS` (both read by
 ai-manager only) and `POPPY_ENCRYPTION_KEYS` (poppy-manager only) are generated by `init.sh` (`1:` plus `openssl rand -base64 32`,
-one key each) and live only in `.env`; the repository never holds a value. They
+one key each) and written to `.env`; the guided install then moves them to the
+Komodo Variables `VOIPBIN__<name>` and `.env.komodo`. The repository never holds a value. They
 are resolved by `ensure_encryption_keys` before `.env` is rewritten, so an
 existing valid value survives `--yes` and `--force-reinit`, an empty one is
 generated, and a malformed one is kept with a warning. A malformed value makes
@@ -396,7 +415,8 @@ server secrets and customer LLM keys then cannot be saved, and Poppy sign-in
 cannot be turned on. poppy-manager also gets `API_PUBLIC_BASE_URL`, the same
 value as api-manager: the Poppy issuers are below it and need port 443. Never print them:
 log lines name the variable only. Losing a key makes what was stored under it
-unreadable, which is why `.env` must be backed up. Tests generate their own
+unreadable, which is why `.env`, and after a guided install also `.env.komodo`,
+must be backed up. Tests generate their own
 keys at run time; do not put a key in a fixture. The services no longer read
 `AI_`, `EMAIL_`, `TTS_`, `TRANSCRIBE_`, `MESSAGE_`, `PIPECAT_` or
 `BILLING_CONFIG_ENCRYPTION_KEYS` or `NUMBER_SECRET_ENCRYPTION_KEYS`: do not add
@@ -407,7 +427,8 @@ them back.
 The platform provider keys (OpenAI, Gemini, SendGrid, Mailgun, MessageBird,
 Telnyx, Twilio, AWS, ElevenLabs, xAI, Deepgram, Cartesia, OpenRouter, the MCP
 OAuth apps) are read by the services from their container environment (the
-monorepo's env-only model). `.env` holds the value and
+monorepo's env-only model). `.env` holds the value (a key that was in `.env`
+when Komodo was set up is now the Komodo Variable `VOIPBIN__<name>`) and
 `docker-compose.yml.dist` passes it under the name the service reads, the same
 name as the monorepo's production definition (`TWILIO_ACCOUNT_SID`,
 `TWILIO_AUTH_TOKEN`, `TELNYX_API_KEY`, `MESSAGEBIRD_API_KEY`, `OPENAI_API_KEY`,
@@ -415,7 +436,8 @@ name as the monorepo's production definition (`TWILIO_ACCOUNT_SID`,
 `update keys` or key import step; to apply a changed key run `voipbin start`.
 `tests/config.bats` lists the service and variable pairs; add a pair there when
 a service gets a key. `OPTIONAL_PROVIDER_KEYS` in `scripts/voipbin-cli.py` only
-drives the `status` rows (a value in `.env` is `set`, otherwise `empty`).
+drives the `status` rows (a value in `.env` is `set`, otherwise `empty`; a key
+moved to a Komodo Variable also shows `empty`).
 
 - The pipecat runner (`pipecat-script-runner`) is the reader of the voice AI
   platform keys and of `LOCAL_LLM_ENDPOINTS`; `pipecat-manager` gets none.
@@ -446,8 +468,8 @@ appending, never by overwriting the existing value.
 Unlike every other secret `init.sh` generates, `AMI_USERNAME`/`AMI_PASSWORD`
 are always `asterisk`/`asterisk` — they must match the static account baked
 into `voip-asterisk-call`/`-conference`/`-registrar`'s `manager.conf` (AMI)
-and `ari.conf` (ARI). Nothing in those images' `k8s_start.sh` entrypoint or
-their k8s deployment manifests templates AMI credentials from an env var, so
+and `ari.conf` (ARI). Nothing in those images' entrypoint scripts or
+their deployment manifests templates AMI credentials from an env var, so
 a randomly generated value here would authenticate as a user that doesn't
 exist — breaking call origination/control via the `asterisk-*-proxy`
 sidecars (AMI/ARI-to-RabbitMQ bridge) while SIP registration keeps working
@@ -576,7 +598,7 @@ sudo ./scripts/setup-dns.sh
 
 SIP phones and softphones on your LAN can use the sandbox's DNS server to resolve `*.voipbin.test` domains:
 
-1. **Find your host IP** (shown in `.env` as `HOST_EXTERNAL_IP`, e.g., `192.168.45.152`)
+1. **Find your host IP** (`sudo grep -hs '^HOST_EXTERNAL_IP=' .env .env.komodo`, e.g., `192.168.45.152`)
 
 2. **Configure your SIP device's DNS** to point to that IP:
    - DNS Server: `192.168.45.152` (your host IP)
@@ -600,7 +622,8 @@ This restores:
 - Linux: Original `/etc/resolv.conf` from backup
 - macOS: Removes `/etc/resolver/voipbin.test`
 
-Key variables:
+Key variables (after a guided install the ones the containers use are in the Komodo
+Variables `VOIPBIN__<name>` and `.env.komodo`, not in `.env`):
 
 | Variable | Purpose |
 |----------|---------|
@@ -608,12 +631,12 @@ Key variables:
 | `COMPOSE_PROFILES` | Docker compose profile set read from `.env`: `internal-dns` in internal mode (enables coredns), `web-proxy` when `--web-reverse-proxy` was used (enables Caddy, VOIP-1325), empty otherwise. Always present; a shell-exported value that contradicts `.env` fails fast |
 | `TLS_MODE` | `mkcert`, `selfsigned` or `byo`. Set by init.sh (`--tls`); `byo` certificates are managed only by `install-certs.sh` and never auto-regenerated |
 | `WEB_REVERSE_PROXY` | `true` when `init.sh --web-reverse-proxy` was used (external + byo only, VOIP-1325); `false` otherwise. Gates the Caddy `web-proxy` compose profile and `install-certs.sh`'s admin/meet/talk SAN requirement — see "Web reverse proxy" above |
-| `BASE_DOMAIN` | The base domain all 11 derived domain values are composed from. Edit it and re-run init; do not edit the derived vars individually |
+| `BASE_DOMAIN` | The base domain the other 11 domain values are composed from. Set by `init.sh` (`--mode external --domain`); do not edit it by hand, and the derived ones only where README.md or .env.template tells you to; see "Caveat: mode/domain switching" above |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to GCP service account JSON; `tts-manager` and `transcribe-manager` need a key file from a real Google Cloud project |
 | `API_SSL_CERT_BASE64` / `API_SSL_PRIVKEY_BASE64` | Base64-encoded TLS certs for API |
 | `OPENAI_API_KEY` | AI/chatbot features |
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | Twilio (number-manager, message-manager), passed to the services as environment variables |
-| `TELNYX_API_KEY` / `TELNYX_CONNECTION_ID` / `TELNYX_PROFILE_ID` | Telnyx phone numbers (number-manager) and SMS (message-manager); both services store it |
+| `TELNYX_API_KEY` / `TELNYX_CONNECTION_ID` / `TELNYX_PROFILE_ID` | Telnyx phone numbers (number-manager, all three) and SMS (message-manager, the API key only), passed to the services as environment variables |
 | `SENDGRID_API_KEY` / `MAILGUN_API_KEY` | Email delivery |
 | `AWS_ACCESS_KEY` / `AWS_SECRET_KEY` | AWS Transcribe (live transcription) and Polly (batch speech fallback); neither replaces the Google key file |
 | `DOMAIN_NAME_EXTENSION` | SIP domain suffix for extensions (default: `reg.voipbin.test`) |
@@ -640,7 +663,7 @@ The VoIP stack uses a combination of Docker networks and host network interfaces
 - If Kamailio uses the same IP as the host → Kamailio sees the source IP matches its own → Drops the request as a "loop"
 - If Kamailio uses a different IP → Request is processed normally
 
-The `init` script automatically finds an available IP in your subnet for Kamailio.
+The `init` script derives the Kamailio IP from the host IP (last octet + 8) without checking that the address is free. If it is not yours to use, pass `--kamailio-ip` and `--rtpengine-ip`.
 
 ### Network Architecture
 
@@ -664,8 +687,8 @@ Host Network (veth pairs, VOIP-1331 - see "Internal Interfaces" below):
 
 External (host's physical interface):
 ├── HOST_EXTERNAL_IP (e.g., 192.168.45.152)        # Host's primary IP
-├── KAMAILIO_EXTERNAL_IP (e.g., 192.168.45.252)    # Kamailio's dedicated IP (SIP signaling)
-└── RTPENGINE_EXTERNAL_IP (e.g., 192.168.45.253)   # RTPEngine's dedicated IP (RTP media)
+├── KAMAILIO_EXTERNAL_IP (e.g., 192.168.45.160)    # Kamailio's dedicated IP (SIP signaling)
+└── RTPENGINE_EXTERNAL_IP (e.g., 192.168.45.161)   # RTPEngine's dedicated IP (RTP media)
 
 NOTE: api-manager/admin/meet/talk no longer have dedicated per-service
 EXTERNAL_IP/iptables forwarding — they are reached directly via Docker's
@@ -690,15 +713,17 @@ internal IP hop.
 
 **External IP Architecture:**
 ```
-External Client → EXTERNAL_IP:port
-                      ↓ iptables DNAT
-                  Container IP:port
+Web client → HOST_EXTERNAL_IP:published port
+                      ↓ Docker port publishing
+                  service container:port
+
+SIP client → KAMAILIO_EXTERNAL_IP:5060 (Kamailio, host network)
 
 Examples:
-  api.voipbin.test:443   → 10.100.0.100:443 (api-manager)
-  admin.voipbin.test:80  → 10.100.0.101:80 (square-admin)
-  meet.voipbin.test:80   → 10.100.0.102:80 (square-meet)
-  talk.voipbin.test:80   → 10.100.0.103:80 (square-talk)
+  api.voipbin.test:8443   → api-manager:443
+  admin.voipbin.test:3003 → square-admin:80
+  meet.voipbin.test:3004  → square-meet:80
+  talk.voipbin.test:3005  → square-talk:80
 ```
 
 ### Internal Interfaces
@@ -798,19 +823,22 @@ touch the TUI code, so their output and exit codes are unchanged.
 ### CLI Commands
 
 ```bash
-# Show network configuration status
+# Show network configuration status (reads the addresses from .env only, so
+# after a guided install they show as not set)
 sudo ./voipbin network status
 
 # Setup VoIP network interfaces
 sudo ./voipbin network setup
 
-# Setup with specific external IP (if auto-detected one doesn't work)
+# Also add this secondary address to the host. .env is not changed, so Kamailio
+# does not use it until you follow "Manual IP Configuration" below
 sudo ./voipbin network setup --external-ip 192.168.45.160
 
 # Teardown network interfaces
 sudo ./voipbin network teardown
 
-# Check DNS resolution
+# Check DNS resolution (expected addresses also come from .env only, so after a
+# guided install these can report a mismatch although the names resolve)
 sudo ./voipbin dns status
 sudo ./voipbin dns test
 ```
@@ -820,20 +848,18 @@ sudo ./voipbin dns test
 If you need to change external IPs after initialization:
 
 ```bash
-# Edit .env
+# Edit .env (after a guided install: change the Komodo Variables
+# VOIPBIN__<name> and the same lines in .env.komodo instead)
 nano .env
 # Change any of:
 #   KAMAILIO_EXTERNAL_IP=192.168.45.xxx
 #   RTPENGINE_EXTERNAL_IP=192.168.45.xxx
-#   API_EXTERNAL_IP=192.168.45.xxx
-#   ADMIN_EXTERNAL_IP=192.168.45.xxx
-#   MEET_EXTERNAL_IP=192.168.45.xxx
-#   TALK_EXTERNAL_IP=192.168.45.xxx
 
-# Regenerate DNS and network configuration
-sudo ./voipbin dns regenerate
+# Add the addresses to the host, regenerate the DNS configuration, and recreate
+# Kamailio and RTPEngine (restart does not read the new values)
 sudo ./voipbin network setup
-sudo ./voipbin restart kamailio
+sudo ./voipbin dns regenerate
+sudo ./voipbin start
 ```
 
 ### Dynamic IP Detection (After Reboot/Network Change)
@@ -841,24 +867,24 @@ sudo ./voipbin restart kamailio
 The sandbox automatically detects when your host IP changes (e.g., after reboot, hibernate, or network switch) and regenerates all necessary configurations.
 
 **What gets updated automatically:**
-- `.env` file: `HOST_EXTERNAL_IP`, `KAMAILIO_EXTERNAL_IP`, `RTPENGINE_EXTERNAL_IP`
+- `HOST_EXTERNAL_IP`, `KAMAILIO_EXTERNAL_IP` and `RTPENGINE_EXTERNAL_IP` (in `.env`, or after a guided install in the Komodo Variables and `.env.komodo`; the last two stay as they are when `EXTERNAL_IP_PINNED=true`)
 - CoreDNS Corefile with new IP addresses
 - SSL certificates with new IP in SAN (Subject Alternative Name)
-- Base64-encoded certificates in `.env` (`API_SSL_CERT_BASE64`, etc.)
+- Base64-encoded certificates in the same place (`API_SSL_CERT_BASE64`, etc.)
 - api-manager container is recreated (not just restarted) to pick up new certificates
 
 **When automatic detection happens:**
 - `./scripts/start.sh` - checks at startup
-- `sudo ./voipbin dns regenerate` - forces regeneration
+- `sudo ./voipbin dns regenerate` - always rewrites the Corefile; updates the addresses and certificates only when the IP changed
 - `sudo ./voipbin network setup` - checks during network setup
 
 **Manual verification:**
 ```bash
-# Check current vs configured IP
-ip route get 8.8.8.8 | grep -oP 'src \K\S+'  # Current IP
-grep HOST_EXTERNAL_IP .env                   # Configured IP
+# Compare the current IP with the configured one
+ip route get 8.8.8.8 | grep -oP 'src \K\S+'              # Current IP
+sudo grep -hs '^HOST_EXTERNAL_IP=' .env .env.komodo      # Configured IP
 
-# Force regeneration if needed
+# Regenerate the DNS configuration, and the addresses and certificates if the IP changed
 sudo ./scripts/setup-dns.sh --regenerate
 ```
 
@@ -870,7 +896,7 @@ sudo ./scripts/setup-dns.sh --regenerate
 
 | Service | Container | Ports | Purpose |
 |---------|-----------|-------|---------|
-| `db` | voipbin-db | 3306 (127.0.0.1) | MySQL with pre-seeded schema |
+| `db` | voipbin-db | 3306 (127.0.0.1) | MySQL (`bin_manager` and `asterisk`) |
 | `redis` | voipbin-redis | 6379 (127.0.0.1, `REDIS_PASSWORD`) | Cache and session storage |
 | `rabbitmq` | (no container_name — use `docker compose ps rabbitmq`) | 5672 (`DATA_BIND_ADDRESS`, default 127.0.0.1), 15672 (127.0.0.1 only) | Message broker with delayed exchange plugin |
 | `coredns` | voipbin-dns | 53 | DNS server (*.voipbin.test + forwarding) |
@@ -898,25 +924,25 @@ because its compose entry sets `DATABASE_DSN`; that table is deliberately not in
 | Service | Container | Ports | Purpose |
 |---------|-----------|-------|---------|
 | `kamailio` | voipbin-kamailio | 5060/udp+tcp | SIP proxy and routing |
-| `asterisk-registrar` | voipbin-ast-registrar | 5082/udp | SIP registration (realtime DB) |
-| `asterisk-call` | voipbin-ast-call | 5080/udp+tcp, 10000-10050/udp | Call server |
+| `asterisk-registrar` | voipbin-ast-registrar | 5060 on the compose network (10.100.0.211), 10200-10250/udp | SIP registration (realtime DB) |
+| `asterisk-call` | voipbin-ast-call | 5060 on the compose network (10.100.0.210), 10000-10050/udp | Call server |
 | `asterisk-call-proxy` | (no container_name — use `docker compose ps asterisk-call-proxy`) | - | ARI/AMI bridge to RabbitMQ |
 
 ### Manager Services
 
-All manager services follow this pattern:
-- Connect to MySQL via `DATABASE_DSN`
+The manager services follow this pattern:
+- Connect to MySQL via `DATABASE_DSN` (`registrar-manager` uses `DATABASE_DSN_BIN` and `DATABASE_DSN_ASTERISK`; `rag-manager` uses PostgreSQL via `POSTGRESQL_DSN` instead)
 - Connect to RabbitMQ via `RABBITMQ_ADDRESS`
-- Connect to Redis via `REDIS_ADDRESS` (password from `REDIS_PASSWORD`; Kamailio reads it as `REDIS_CACHE_PASSWORD`)
+- Connect to Redis via `REDIS_ADDRESS` (password from `REDIS_PASSWORD`; Kamailio reads it as `REDIS_CACHE_PASSWORD`), except `hook-manager`, `push-manager`, `rag-manager` and `timeline-manager`
 - Expose Prometheus metrics on `:2112/metrics`
 
 Key services:
 - `api-manager` (port 8443) - External REST API gateway
-- `customer-manager` - Customer and extension management
+- `customer-manager` - Customer and access key management
 - `call-manager` - Call routing and control
 - `flow-manager` - Workflow execution engine
 - `billing-manager` - Usage tracking
-- `registrar-manager` - SIP registration
+- `registrar-manager` - SIP registration, extensions and trunks
 - `contact-manager` - Contact management
 - `direct-manager` - Direct (per-entity addressable endpoint) records; agent-manager
   RPCs it during agent creation, so admin-agent bootstrap depends on it
@@ -959,17 +985,17 @@ Key services:
 | Service | Container | Access | Purpose |
 |---------|-----------|--------|---------|
 | `square-admin` | (no container_name — use `docker compose ps square-admin`) | published host port 3003 | Admin dashboard UI |
-| `square-meet` | (no container_name — use `docker compose ps square-meet`) | published host port 3004 | Video conferencing |
-| `square-talk` | (no container_name — use `docker compose ps square-talk`) | published host port 3005 | Voice client |
+| `square-meet` | (no container_name — use `docker compose ps square-meet`) | published host port 3004 | Voice conferencing |
+| `square-talk` | voipbin-talk | published host port 3005 | Voice client |
 
-**Note:** container_name pins for these 4 services and the frontend/proxy
-services above were removed in the horizontal-scale-architecture Phase 1
-change (2026-07-05) — they're only reachable via published host ports, not
-by another service's hardcoded reference, so a fixed name adds nothing.
+**Note:** `square-admin`, `square-meet` and the asterisk proxy sidecars have no
+container_name pin (removed in the horizontal-scale-architecture Phase 1
+change, 2026-07-05); no other service refers to them by a fixed name.
 Use `docker compose logs -f <service>` / `docker compose ps <service>`
-(service name, not container name) for these going forward. Services that
-ARE still referenced by ops scripts (e.g. `voipbin-db`, `voipbin-customer-mgr`)
-keep their container_name unchanged.
+(service name, not container name) for these going forward. `square-talk`
+(`voipbin-talk`), `api-manager` (`voipbin-api-mgr`) and the services that
+ops scripts reference (e.g. `voipbin-db`, `voipbin-customer-mgr`)
+have a container_name.
 
 Each frontend service is reached via its published Docker host port and
 resolves through CoreDNS to HOST_EXTERNAL_IP (see DNS Resolution section).
@@ -990,44 +1016,40 @@ Resolution section above):
 
 SIP services (sip.voipbin.test, pstn.voipbin.test, etc.) resolve to KAMAILIO_EXTERNAL_IP.
 
-**Check configured IPs:**
+**Check configured IPs** (run in `install/`; `network status` and `dns status` read `.env` only, so after a guided install they do not show the configured addresses):
 ```bash
-sudo ./voipbin network status
-sudo ./voipbin dns status
+sudo grep -hs '^[A-Z]*_EXTERNAL_IP=' .env .env.komodo
 ```
 
 ### SSL Certificate Trust (Important!)
 
 When using self-signed certificates, browsers block API requests from the Admin Console because the certificate is not trusted. **You must manually accept the API certificate first:**
 
-1. Open a new browser tab and navigate to: `https://api.voipbin.test`
+1. Open a new browser tab and navigate to: `https://api.voipbin.test:8443`
 2. You'll see a "Your connection is not private" warning
 3. Click **"Advanced"** → **"Proceed to api.voipbin.test (unsafe)"**
 4. You should see a JSON response or error page from the API
-5. Now go to `http://admin.voipbin.test` and login will work
+5. Now go to `http://admin.voipbin.test:3003` and login will work
 
 **Note:** This step is required because browser fetch/XHR requests don't show certificate acceptance prompts - they fail silently with `ERR_CERT_AUTHORITY_INVALID`.
 
 ### Browser-Trusted Certificates (Recommended)
 
-To avoid the manual certificate acceptance step, use `mkcert`:
+To avoid the manual certificate acceptance step, use `mkcert` (internal mode; bring-your-own certificates are managed with `install-certs.sh`):
 
 ```bash
-# Install mkcert
-sudo apt install mkcert   # Ubuntu/Debian
-brew install mkcert       # macOS
+# Install mkcert and trust its CA for your user (internal mode, skips what is done)
+sudo ./scripts/setup-host.sh
 
-# Install the CA (makes certificates browser-trusted)
-mkcert -install
-
-# Regenerate certificates
-rm -rf certs/
-sudo ./voipbin init
+# Replace self-signed certificates with mkcert ones (start.sh does this by itself)
+./scripts/start.sh
 
 # Restart browser
 ```
 
-After this, `https://api.voipbin.test` will be trusted automatically.
+Do not delete `certs/` and re-run `init` for this: `init` creates a new `.env` with new secrets, and a Komodo-managed install refuses it.
+
+After this, `https://api.voipbin.test:8443` will be trusted automatically.
 
 ## Test Data Setup
 
@@ -1121,7 +1143,7 @@ docker exec voipbin-customer-mgr /app/bin/customer-control accesskey create \
 curl -sk -X GET https://localhost:8443/v1.0/customer \
   -H "Authorization: Bearer $TOKEN"
 
-# Response contains customer_id needed for SIP domain
+# "id" in the response is the customer ID needed for the SIP domain
 ```
 
 ### SIP Domain Format
@@ -1134,7 +1156,7 @@ All SIP requests from external clients must use the correct domain for Kamailio 
 
 Example: `9e75d9a8-c289-4104-9ea6-8f6e238501f4.reg.voipbin.test`
 
-**Important**: Configure `DOMAIN_NAME_EXTENSION=reg.voipbin.test` in `.env` for correct domain format. The registrar-manager uses this to generate the full domain `{customer_id}.reg.voipbin.test`.
+**Important**: `init.sh` sets `DOMAIN_NAME_EXTENSION` to `reg.<base domain>`; do not edit it by hand. The registrar-manager uses this to generate the full domain `{customer_id}.reg.voipbin.test`.
 
 **Troubleshooting**: If extensions are created with wrong domain (e.g., `.voipbin.test` instead of `.reg.voipbin.test`):
 1. Check for shell environment variables overriding `.env`: `env | grep DOMAIN_NAME`
@@ -1146,15 +1168,15 @@ Example: `9e75d9a8-c289-4104-9ea6-8f6e238501f4.reg.voipbin.test`
 ## Common Operations
 
 ```bash
-# Rebuild a specific service after code changes
-docker compose build api-manager
-docker compose up -d api-manager
+# Recreate a specific service after you changed its image or environment
+# (the compose file has no build section; images come from the registry)
+sudo ./voipbin start api-manager
 
 # Access MySQL (for debugging only - don't modify data directly)
-docker exec -it voipbin-db mysql -uroot -p"$(grep MYSQL_ROOT_PASSWORD .env | cut -d= -f2)" bin_manager
+docker exec -it voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager'
 
 # Access RabbitMQ management UI
-# Open http://localhost:15672 (credentials are in your .env file: RABBITMQ_DEFAULT_USER/RABBITMQ_DEFAULT_PASS)
+# Open http://localhost:15672 (credentials: RABBITMQ_DEFAULT_USER/RABBITMQ_DEFAULT_PASS in .env, or in .env.komodo after a guided install)
 # The UI is bound to 127.0.0.1 only; from another machine use: ssh -L 15672:127.0.0.1:15672 <host>
 
 # Check service health
@@ -1175,7 +1197,7 @@ docker exec voipbin-ast-registrar asterisk -rx "pjsip show endpoints"
 
 ```
 db, redis, rabbitmq (infrastructure)
-    └── All manager services depend on these
+    └── Manager services depend on these (rag-manager: rabbitmq and postgres; push-manager and timeline-manager: no redis)
         └── asterisk-call-proxy depends on asterisk-call
             └── call-manager depends on asterisk-call-proxy
                 └── square-admin depends on api-manager
@@ -1211,7 +1233,7 @@ python3 tests/test_prepare_customer.py   # scripts/prepare-customer.py (also run
 ```bash
 # Register extension (use customer_id from setup)
 python3 scripts/softphone.py 2000 pass2000 \
-  --server 192.168.45.152 \
+  --server sip.voipbin.test \
   --customer-id <customer_id>
 
 # Verify registration in Asterisk
@@ -1221,8 +1243,8 @@ docker exec voipbin-ast-registrar asterisk -rx "pjsip show contacts"
 ### Test Call Script
 
 ```bash
-# Run test call from 2000 to 3000
-python3 scripts/test_call.py
+# Run test call from 2000 to 3000 (without the variable a built-in example ID is used)
+VOIPBIN_CUSTOMER_ID=<customer_id> python3 scripts/test_call.py
 ```
 
 ### SIP Routing Architecture
@@ -1230,10 +1252,10 @@ python3 scripts/test_call.py
 ```
 External SIP Client
     ↓
-Kamailio (192.168.45.152:5060)
+Kamailio (KAMAILIO_EXTERNAL_IP:5060)
     ↓ filters by domain: {customer_id}.reg.voipbin.test
-Asterisk Registrar (5082) - for REGISTER
-Asterisk Call (5080) - for INVITE
+Asterisk Registrar (10.100.0.211:5060) - for REGISTER
+Asterisk Call (10.100.0.210:5060) - for INVITE
     ↓
 Back through Kamailio to destination
 ```
@@ -1269,7 +1291,7 @@ Base URL: `https://localhost:8443`
 
 ### Access Keys
 - `GET /v1.0/accesskeys` - List API keys
-- `POST /v1.0/accesskeys` - Create API key (requires `expire` timestamp)
+- `POST /v1.0/accesskeys` - Create API key (requires `expire`, the lifetime in seconds, at least 86400)
 - `DELETE /v1.0/accesskeys/:id` - Delete API key
 
 ### Customer

@@ -75,11 +75,11 @@ This file is the one detailed document for self-hosting VoIPBin. Read it in orde
 
 - **OS**: Linux on x86_64 with systemd (Ubuntu and Debian are the tested distributions). The guided install needs this because the Komodo agent it sets up is x86_64 and systemd only. The [script install](#install-with-the-scripts) also has macOS code paths for DNS and certificates; macOS is not supported by the guided install.
 - **Docker Engine and Docker Compose v2, version 2.24.4 or newer.** `doctor` fails below it (the stack needs Compose's `!reset` and `!override` merge tags) and the guided install stops at step 1. Check with `docker compose version`; the distribution package may be older than this.
-- **Host tools**: `curl`, `openssl` and `python3` (the `voipbin` CLI is a Python script). `dig` (package `dnsutils`) is optional and only used by the DNS checks. In internal mode with mkcert certificates, `setup-host.sh` installs mkcert with apt when it is missing.
+- **Host tools**: `curl`, `openssl`, `jq` and `python3` with PyYAML (package `python3-yaml`; the `voipbin` CLI is a Python script that imports it). `start` stops with an error when `jq` is missing. `dig` (package `dnsutils`) is optional and only used by the DNS checks. In internal mode `setup-host.sh` installs mkcert with apt when it is missing.
 - **Disk space**: `doctor.sh` enforces a hard minimum of 3 GiB free and warns under 15 GiB (configurable with `DOCTOR_DISK_MIN_GB` and `DOCTOR_DISK_WARN_GB`). The check looks at the Docker root directory. Budget more over time for call recordings and database growth.
-- **Memory and CPU**: the guided install warns when the host has less than 4 GiB of memory. CPU is not checked. The stack is about 55 containers in the default internal mode (35 of VoIPBin's 36 backend Go services, the SIP and media stack with Kamailio, RTPEngine and three Asterisk instances plus their AMI/ARI proxy sidecars, MySQL, Redis, RabbitMQ, PostgreSQL, ClickHouse, CoreDNS, and the three web apps). `bin-sentinel-manager` needs a Kubernetes API and is not part of this install. A multi-core machine with a few GB of free memory works for development; a single-vCPU, 1 GB VM will not keep up.
+- **Memory and CPU**: the guided install warns when the host has less than 4 GiB of memory. CPU is not checked. The stack is about 55 containers in the default internal mode (35 of VoIPBin's 36 backend Go services, the SIP and media stack with Kamailio, RTPEngine and three Asterisk instances plus their AMI/ARI proxy sidecars, MySQL, Redis, RabbitMQ, PostgreSQL, ClickHouse, CoreDNS, and the three web apps). `bin-sentinel-manager` is not part of this install. A multi-core machine with a few GB of free memory works for development; a single-vCPU, 1 GB VM will not keep up.
 - **Network access**: Docker Hub and GitHub must be reachable (the guided install warns when they are not).
-- **Free ports**: `doctor.sh` checks the ports the stack publishes (see [Network Exposure and Security](#network-exposure-and-security)) and fails when something else holds them.
+- **Free ports**: `doctor.sh` checks 53, 5060, 5061, 8443 and 3003 to 3005 and fails when something else holds them. It does not check the other ports the stack uses, for example 3306, 6379, 5672 and 15672 on `127.0.0.1`; they have to be free too (see [Network Exposure and Security](#network-exposure-and-security)).
 - **External mode only**: a directly routable host with separate IP addresses for the host, Kamailio and RTPEngine, a real domain and a certificate. See [External Mode (Real Domain)](#external-mode-real-domain).
 
 ### Prerequisites
@@ -88,7 +88,7 @@ This file is the one detailed document for self-hosting VoIPBin. Read it in orde
 
 ```bash
 # Docker and Docker Compose
-sudo apt update && sudo apt install -y docker.io docker-compose-v2
+sudo apt update && sudo apt install -y docker.io docker-compose-v2 curl openssl jq python3-yaml
 sudo usermod -aG docker $USER && newgrp docker
 
 # Docker Compose v2.24.4 or newer is required. Check with: docker compose version
@@ -119,15 +119,15 @@ mkcert -install
 
 ### Credentials
 
-Credentials are generated per install and are not shipped as defaults. Read [Network Exposure and Security](#network-exposure-and-security) before you expose an install beyond localhost.
+Credentials are generated per install and are not shipped as defaults. After a script install the variables below are in `.env`. The guided install moves them out of `.env`: they are in `.env.komodo` and in the Komodo Variables `VOIPBIN__<name>` (see [Komodo](#komodo-deployment-control-plane)). Read [Network Exposure and Security](#network-exposure-and-security) before you expose an install beyond localhost.
 
 | Item | Credentials |
 |------|-------------|
-| MySQL | Random per install, in `.env` (`MYSQL_ROOT_PASSWORD`) |
-| RabbitMQ | Random per install, in `.env` (`RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS`) |
-| Redis | Random per install, in `.env` (`REDIS_PASSWORD`) |
-| JWT secret | Random per install, in `.env` (`JWT_KEY`) |
-| Stored-secret encryption keys (ai-manager, poppy-manager) | Random per install, in `.env` (`MCP_SECRET_ENCRYPTION_KEYS`, `ENGINE_BASE_KEY_ENCRYPTION_KEYS`, `POPPY_ENCRYPTION_KEYS`). Back up `.env`: a lost key cannot be recovered |
+| MySQL | Random per install (`MYSQL_ROOT_PASSWORD`) |
+| RabbitMQ | User `voipbin` (`RABBITMQ_DEFAULT_USER`), password random per install (`RABBITMQ_DEFAULT_PASS`) |
+| Redis | Random per install (`REDIS_PASSWORD`) |
+| JWT secret | Random per install (`JWT_KEY`) |
+| Stored-secret encryption keys (ai-manager, poppy-manager) | Random per install (`MCP_SECRET_ENCRYPTION_KEYS`, `ENGINE_BASE_KEY_ENCRYPTION_KEYS`, `POPPY_ENCRYPTION_KEYS`). Back up `.env`, and after a guided install also `.env.komodo`, which holds the keys: a lost key cannot be recovered. `sudo ./voipbin backup` copies both files |
 | Admin account | Created by the guided install with a random password shown once |
 | Development seed account (opt-in, off by default) | see [What Gets Created](#what-gets-created) |
 
@@ -159,7 +159,7 @@ It runs seven steps and prints one block per step:
 6. **Verification.** Waits up to 3 minutes for the health checks.
 7. **Admin account.** Creates the first admin account and prepares that customer for PSTN calls ([Connecting a PSTN Carrier](#connecting-a-pstn-carrier)).
 
-Nothing has to be edited by hand first: every secret and certificate is generated, and the AI, speech and messaging provider keys are optional (put them in `.env` before the install, or add them later and run `sudo ./voipbin start`; see [Provider keys](#provider-keys)). The text-to-speech and transcription services also need a service-account key file from your Google Cloud project. The install ends with the admin console URL, the admin email and a random password shown once. Running `sudo ./voipbin` with no arguments on a new checkout offers the same install.
+Nothing has to be edited by hand first: every secret and certificate is generated, and the AI, speech and messaging provider keys are optional (add them after the install and run `sudo ./voipbin start`; see [Provider keys](#provider-keys)). Do not create `.env` yourself before the install: `install` stops when the file exists. The text-to-speech and transcription services also need a service-account key file from your Google Cloud project. The install ends with the admin console URL, the admin email and a random password shown once. Running `sudo ./voipbin` with no arguments on a new checkout offers the same install.
 
 Non-interactive (CI, automation):
 
@@ -176,7 +176,7 @@ Options of `install`:
 | `--admin-email <email>` | The admin login (asked for on a terminal when missing) |
 | `--admin-password-file <path>` | Write the generated password to a new file (mode 0600, must not exist) instead of printing it. Without it the password is printed once to stdout, with a warning, since logs keep it |
 | `--admin-name <name>` | The account name |
-| `--reset-admin-password` | Set a new password when an account for that email already exists |
+| `--reset-admin-password` | Set a new password when an account for that email already exists. It works only while an install is being completed; on a finished install see [Other ways to get an account](#first-login-and-web-applications) |
 | `--mode external --domain <d> --tls byo --cert <f> --key <f>`, `--web-reverse-proxy` | The same flags as `init.sh`; see [External Mode](#external-mode-real-domain) |
 | `--kamailio-ip <ip> --rtpengine-ip <ip>` | Pin provider-assigned addresses (both together), see [Hosting-provider routed IPs](#hosting-provider-routed-ips) |
 | `--resume` | Continue an install that stopped after the configuration step. It keeps the existing `.env`, so it cannot be combined with `--mode`, `--domain`, `--tls`, `--cert` or `--key` (usage error, exit 1) |
@@ -208,14 +208,14 @@ read -rs VOIPBIN_ADMIN_PASSWORD && export VOIPBIN_ADMIN_PASSWORD   # type a pass
 ./scripts/create-admin.sh --email admin@example.com               # 5. Create the first admin login
 ```
 
-`create-admin.sh` creates the customer for that email (skipped when it already exists), waits for its admin agent, sets the password, verifies it with `POST /auth/login` and sets the billing plan to `unlimited` (a self-hosted install has no metering). The password is read from the `VOIPBIN_ADMIN_PASSWORD` environment variable only, never from the command line. Options: `--name <name>` (account name), `--reset` (set a new password for an existing account; without it an existing email exits with code 3 and nothing changes) and `--wait <seconds>` (how long to wait for the admin agent). The last stdout line is `VOIPBIN_ADMIN: status=ok customer_id=<id> agent_id=<id>`, `status=exists` or `status=error reason="..."`. The guided install runs this same script for you. For PSTN calls, then run `sudo ./voipbin prepare-customer` ([Connecting a PSTN Carrier](#connecting-a-pstn-carrier)). On a local evaluation install you can use the [development seed](#what-gets-created) instead. The CLI wraps the same scripts: `sudo ./voipbin init` and `sudo ./voipbin start` run `scripts/init.sh` and `scripts/start.sh`, pass their exit codes through, and hand the generated files back to the invoking user.
+`create-admin.sh` creates the customer for that email (skipped when it already exists), waits for its admin agent, sets the password, verifies it with `POST /auth/login` and sets the billing plan to `unlimited` (a self-hosted install has no metering). The password is read from the `VOIPBIN_ADMIN_PASSWORD` environment variable only, never from the command line. Options: `--name <name>` (account name), `--reset` (set a new password for an existing account; without it an existing email exits with code 3 and nothing changes) and `--wait <seconds>` (how long to wait for the admin agent). The last stdout line is `VOIPBIN_ADMIN: status=ok customer_id=<id> agent_id=<id>`, `status=exists` or `status=error reason="..."`. The guided install runs this same script for you. For PSTN calls, then run `sudo ./voipbin prepare-customer --admin-email <email>` ([Connecting a PSTN Carrier](#connecting-a-pstn-carrier)). On a local evaluation install you can use the [development seed](#what-gets-created) instead. The CLI wraps the same scripts: `sudo ./voipbin init` and `sudo ./voipbin start` run `scripts/init.sh` and `scripts/start.sh`, pass their exit codes through, and hand the generated files back to the invoking user.
 
 Every entry point script ends with a machine-parseable result line (`VOIPBIN_INIT:`, `VOIPBIN_SETUP_HOST:`, `VOIPBIN_START:`, `VOIPBIN_CHECK:`, `VOIPBIN_CERTS:`, `VOIPBIN_DOCTOR:`). The full contract is in [CLAUDE.md](CLAUDE.md).
 
 What `start` does after initialization (`start.sh`, also used by the guided install):
 
 1. Checks dependencies and that `.env` exists. `start` does not create `.env`: without it the script stops with ".env file not found!" and asks you to run `init` first.
-2. Sets up certificates (mkcert when installed) and validates `.env`.
+2. Checks the certificates and validates the configuration. Internal mode needs mkcert (`setup-host.sh` installs it): without it the script stops, and a self-signed certificate is replaced with an mkcert one.
 3. Detects a changed host IP and regenerates the IP-dependent configuration.
 4. Starts the infrastructure (MySQL, Redis, RabbitMQ) and creates the databases when needed.
 5. Generates the CoreDNS configuration and starts all services.
@@ -238,7 +238,7 @@ in `.env` as `DOMAIN_MODE`:
 |---|---|---|
 | Base domain | `voipbin.test` (IANA reserved TLD, RFC 2606) | Your real domain (e.g. `example.com`) |
 | DNS | Automatic. CoreDNS container plus `/etc/resolv.conf` forwarding | Operator-managed A records at your DNS provider |
-| TLS | Automatic. mkcert (browser-trusted) or self-signed | Bring your own certificate (Let's Encrypt recipe below) |
+| TLS | Automatic. mkcert (trusted by browsers on this host) | Bring your own certificate (Let's Encrypt recipe below) |
 | Reachable from | This machine and your LAN | Any host that can route to your IPs |
 | Best for | Local development, demos, evaluation | An install shared under a real domain |
 
@@ -269,7 +269,7 @@ The install never touches DNS or the trust store in this mode; you own both.
 
 - **A directly-routable host.** The install binds two distinct IP addresses
   on the same subnet: `HOST_EXTERNAL_IP` (web/API) and
-  `KAMAILIO_EXTERNAL_IP` (SIP signaling, a macvlan secondary address), plus
+  `KAMAILIO_EXTERNAL_IP` (SIP signaling, a secondary address on the host's network interface), plus
   `RTPENGINE_EXTERNAL_IP` for media. The deployment environment must route
   all of them. Supported targets: on-prem servers, corporate LANs with
   internal DNS, cloud environments with multiple routable IPs.
@@ -345,8 +345,9 @@ TXT records by hand.
   --yes
 ```
 
-The certificate is validated (key match, SAN coverage, expiry) before
-`.env` is written; a bad certificate aborts cleanly. In external mode init
+The certificate is validated (key match, SAN coverage) before
+`.env` is written; a bad certificate aborts cleanly. An expired certificate
+only gives a warning here, and `start.sh` then refuses to start. In external mode init
 generates no Corefile and no self-signed certificates.
 
 #### Step 4: Host setup (the single sudo command)
@@ -357,7 +358,7 @@ sudo ./scripts/setup-host.sh
 
 In external mode this only ensures the compose docker network exists
 (fresh hosts have none until the first `docker compose up`) and creates
-the VoIP network interfaces (internal veth pairs + external macvlan, see
+the VoIP network interfaces (internal veth pairs + secondary external addresses, see
 "Internal Interfaces" in `install/CLAUDE.md`). mkcert and DNS steps are
 skipped; TLS and DNS are operator-managed.
 
@@ -372,7 +373,7 @@ skipped; TLS and DNS are operator-managed.
 without `-k`), DNS resolution against the system resolver, API liveness,
 realm configuration, and that resolv.conf was left untouched. It prints
 one `CHECK` line per check and a final `VOIPBIN_CHECK:` result line, and
-exits 0 only when everything passes.
+exits 0 only when no check fails (skips do not count).
 
 #### Certificate renewal
 
@@ -436,13 +437,13 @@ Requirements and notes:
 - `sip`/`pstn`/other SIP-surface domains are untouched, Caddy only ever
   proxies the four web-facing names.
 - **`admin`/`meet`/`talk`'s published `:3003`/`:3004`/`:3005` become
-  loopback-only** (`SQUARE_BIND_ADDR=127.0.0.1` in `.env`, set by `init.sh`).
+  loopback-only** (`SQUARE_BIND_ADDR=127.0.0.1`, set by `init.sh`).
   Caddy's own `80`/`443` publish is the only externally-reachable path to
   them once the flag is active, this is intentional (it closes the
   cleartext-credential exposure the plain-HTTP warning above describes),
   but it means `http://admin.example.com:3003` stops working from
   anywhere except the host itself.
-- **`API_URL`/`WEBSOCKET_URL`/the email-verification base URL in `.env`
+- **`API_URL`/`WEBSOCKET_URL`/the email-verification base URL
   drop the `:8443` suffix.** Without this, the admin/meet/talk pages would
   load port-less while every request they issue still targeted `:8443`,
   defeating the point of the flag. `EMAIL_VERIFY_BASE_URL` follows the
@@ -452,9 +453,17 @@ Requirements and notes:
   `--force-reinit`) without it, since silently dropping it would disable
   Caddy on the next `start.sh` with no error at any step. There is
   currently no `--no-web-reverse-proxy` to turn it back off on an existing
-  install; do that by hand-editing `WEB_REVERSE_PROXY=false` and
-  `COMPOSE_PROFILES=` in `.env`, or via `clean.sh --volumes --purge` (or `sudo ./voipbin clean --volumes --purge`) and a
-  fresh init (destroys the database).
+  install; do that by hand. First remove the proxy container with
+  `docker compose rm -sf web-proxy` (on a Komodo install run
+  `export COMPOSE_ENV_FILES=.env,.env.komodo` before it); otherwise it keeps
+  running and holds ports 80 and 443. Then set `WEB_REVERSE_PROXY=false` and
+  remove `web-proxy` from `COMPOSE_PROFILES` in `.env`, set `SQUARE_BIND_ADDR=0.0.0.0`, and put
+  `:8443` back after the host name in `API_URL`, `WEBSOCKET_URL`,
+  `EMAIL_VERIFY_BASE_URL` and `API_PUBLIC_BASE_URL` (these five are in `.env`,
+  or after a guided install in the Komodo Variables `VOIPBIN__<name>`), and
+  run `sudo ./voipbin start`. Or start over with
+  `sudo ./voipbin clean --volumes --purge --network` and a new install
+  (destroys the database).
 
 #### Changing mode or domain later
 
@@ -462,8 +471,9 @@ The base domain is baked into database state (extension SIP realms are
 `{customer_id}.reg.<domain>`), so `init.sh` refuses a mode or domain
 switch on an existing install. Two supported escape hatches:
 
-1. **Full reset** (demo installs): `./scripts/clean.sh --volumes --purge` (or `sudo ./voipbin clean --volumes --purge`)
-   then re-run init. Always use the combined form; `--purge` alone keeps
+1. **Full reset** (demo installs): `sudo ./voipbin clean --volumes --purge --network`
+   then install again. Add `--dns` when you switch from internal to external
+   mode. Always combine `--volumes` and `--purge`; `--purge` alone keeps
    the database volume with the old-domain realms, which is the worst
    state.
 2. **`init.sh --force-reinit`**: rewrites `.env`, certificates and (in
@@ -481,7 +491,7 @@ switch on an existing install. Two supported escape hatches:
 
 [Poppy](#poppy-personal-agent-sign-in) issuers are below the public API address, so after a change of domain publish the Poppy documents again: upload new copies, or, on a domain that proxies them, replace the proxy settings with new ones from the Admin console and reload the web server (see [Poppy](#poppy-personal-agent-sign-in)).
 
-A Komodo-managed install (every install made with `sudo ./voipbin install`) refuses `init.sh --yes` and `--force-reinit` outright, because a new `.env` would replace secrets that Komodo holds. For such an install the only way to change the mode or domain is the full reset (`sudo ./voipbin clean --volumes --purge`, which deletes all data) and a new install.
+A Komodo-managed install (every install made with `sudo ./voipbin install`) refuses `init.sh --yes` and `--force-reinit` outright, because a new `.env` would replace secrets that Komodo holds. For such an install the only way to change the mode or domain is the full reset (`sudo ./voipbin clean --volumes --purge --network`, which deletes all data; add `--dns` when you switch from internal to external mode) and a new install.
 
 #### Hosting-provider routed IPs
 
@@ -604,6 +614,8 @@ sudo ./voipbin dns status
 
 # Test domain resolution
 sudo ./voipbin dns test
+# After a guided install these two compare with the addresses in .env only, so
+# they can report a mismatch although the names resolve correctly.
 
 # Regenerate DNS configuration
 sudo ./voipbin dns regenerate
@@ -614,11 +626,11 @@ sudo ./voipbin dns regenerate
 If your host IP changes (e.g., after reboot, hibernate, or network change), the install automatically detects and regenerates all configurations:
 
 **What gets updated automatically:**
-- `.env` file with new `HOST_EXTERNAL_IP`, `KAMAILIO_EXTERNAL_IP`, `RTPENGINE_EXTERNAL_IP`
+- `HOST_EXTERNAL_IP`, `KAMAILIO_EXTERNAL_IP` and `RTPENGINE_EXTERNAL_IP` (in `.env`, or after a guided install in the Komodo Variables and `.env.komodo`)
 - CoreDNS configuration (`config/coredns/Corefile`)
 - SSL certificates (regenerated with new IP in SAN)
-- Base64-encoded certificates in `.env`
-- API manager container (restarted to use new certificate)
+- Base64-encoded certificates (in the same place)
+- API manager container (recreated to use the new certificate)
 
 **Automatic detection happens when running:**
 - `sudo ./voipbin start`: Checks IP at startup
@@ -627,14 +639,15 @@ If your host IP changes (e.g., after reboot, hibernate, or network change), the 
 
 **Manual verification:**
 ```bash
-# Check if IP has changed
-sudo ./voipbin network status
+# Compare the configured addresses with the current ones (run in install/)
+sudo grep -hs '^[A-Z]*_EXTERNAL_IP=' .env .env.komodo
+ip -4 addr
 
-# Force regenerate everything
+# Regenerate the DNS configuration, and the addresses and certificates if the IP changed
 sudo ./voipbin dns regenerate
 ```
 
-> **Note:** If you see `ERR_CERT_AUTHORITY_INVALID` after an IP change, run `sudo ./voipbin dns regenerate` to regenerate certificates and restart services.
+> **Note:** If you see `ERR_CERT_AUTHORITY_INVALID` after an IP change, run `sudo ./voipbin dns regenerate`. If the new IP was not applied yet, it regenerates the certificates and recreates the API manager container.
 
 **Linux**: Modifies `/etc/resolv.conf` to use `127.0.0.1` (CoreDNS) as the
 primary nameserver, with captured upstream nameservers appended as
@@ -674,13 +687,13 @@ If you prefer not to modify system DNS, add these entries to your hosts file:
 192.168.1.108  trunk.voipbin.test
 ```
 
-> **Tip:** Find your actual IPs with `sudo ./voipbin network status`
+> **Tip:** Find your actual IPs with `sudo grep -hs '^[A-Z]*_EXTERNAL_IP=' .env .env.komodo` (run in `install/`)
 
 #### Connecting SIP Devices on Your LAN
 
 SIP phones and softphones on your network can use the install's DNS:
 
-1. Find your host IP: `sudo ./voipbin network status` (look for `Host IP`)
+1. Find your host IP: `sudo grep -hs '^HOST_EXTERNAL_IP=' .env .env.komodo` (run in `install/`)
 2. Configure your SIP device's DNS server to point to the host IP
 3. Register to: `sip.voipbin.test` or `{customer_id}.reg.voipbin.test`
 
@@ -749,12 +762,14 @@ What listens where in a default install (`docker-compose.yml.dist`):
 | 22222/udp, 9101 | RTPEngine control (ng protocol, HTTP) | `127.0.0.1` | only Kamailio and the healthcheck on this host use them |
 | 8443 | REST API (`api-manager`) | all interfaces | HTTPS, this is the public API endpoint |
 | 3003, 3004, 3005 | Admin, Meet and Talk web apps | all interfaces | plain HTTP, see below |
-| 5060, 5061 and the RTP range | Kamailio and RTPEngine media | their own IPs | the SIP and media surface |
+| 5060, 5061, 443 and the RTP range | Kamailio and RTPEngine media | their own IPs | the SIP and media surface |
+| 10000-10050, 10100-10150, 10200-10250 (udp) | Asterisk media | all interfaces | RTP of the three Asterisk instances |
+| 53 | CoreDNS (internal mode) | `127.0.0.1` and the host IP | DNS for the `voipbin.test` names |
 
 **Data services.** Nothing outside the host needs MySQL, Redis or RabbitMQ in a
 single-node install, so they are not reachable from the network. Kamailio runs on
 the host network and reaches them at `127.0.0.1`. Redis refuses commands without
-the password in `REDIS_PASSWORD`, which `init.sh` generates (`.env` only, never
+the password in `REDIS_PASSWORD`, which `init.sh` generates (never
 printed). Containers inside the stack get it through their environment, and
 `docker exec voipbin-redis redis-cli ...` authenticates by itself because the
 container carries it. From the host use `REDISCLI_AUTH=<password> redis-cli -h 127.0.0.1`
@@ -804,7 +819,7 @@ The guided install prints the admin console URL, the admin email and the one-tim
 
 Sign in to the Admin Console with the email and password from the install output. On a browser that does not trust the install's certificate authority, accept the API certificate first (see [Self-Signed Certificate Workaround](#self-signed-certificate-workaround)); to open the apps from another machine, map the `*.voipbin.test` names to the server first ([Networking & DNS](#networking--dns)).
 
-**Other ways to get an account.** `sudo ./voipbin install --reset-admin-password` sets a new password for the admin email. On the script install, create the first login with `scripts/create-admin.sh` ([Install with the Scripts](#install-with-the-scripts)). When an email provider is configured ([Provider keys](#provider-keys)), the self-service signup `POST /auth/signup` also works against your own `api.<domain>:8443`, exactly like the hosted service. Without an email provider the account is created but its verification email cannot be sent, so it cannot be verified until a provider is configured. It sends a real verification email through your email provider, with a link built from `EMAIL_VERIFY_BASE_URL` in `.env`. The request and response shape is in the signup page of the Quickstart on docs.voipbin.net; only the base URL differs.
+**Other ways to get an account.** To set a new password for the admin email on a finished install, set `VOIPBIN_ADMIN_PASSWORD` as shown in [Install with the Scripts](#install-with-the-scripts) and run `./scripts/create-admin.sh --email <admin email> --reset`. On the script install, create the first login with `scripts/create-admin.sh` ([Install with the Scripts](#install-with-the-scripts)). When an email provider is configured ([Provider keys](#provider-keys)), the self-service signup `POST /auth/signup` also works against your own `api.<domain>:8443`, exactly like the hosted service. Without an email provider the account is created but its verification email cannot be sent, so it cannot be verified until a provider is configured. It sends a real verification email through your email provider, with a link built from `EMAIL_VERIFY_BASE_URL` (in `.env`, or after a guided install in the Komodo Variable `VOIPBIN__EMAIL_VERIFY_BASE_URL`). The request and response shape is in the signup page of the Quickstart on docs.voipbin.net; only the base URL differs.
 
 #### Admin Console
 
@@ -870,7 +885,7 @@ The issuer of every Poppy is `<public API address>/poppies/<Poppy id>`. A domain
 
 The signing keys of the Poppy issuers are stored encrypted by poppy-manager with `POPPY_ENCRYPTION_KEYS`, in the same format as the other stored-secret keys (`<version>:<base64 of 32 random bytes>`, comma separated). `init.sh` generates it on install. An empty value lets the service start but sign-in cannot be turned on (`409` `POPPY_SIGN_IN_NOT_CONFIGURED`); a **malformed value stops poppy-manager**.
 
-**Back it up with `.env`.** Without the key the stored signing keys cannot be read: turn sign-in off and on again (or rotate the signing key) to create new ones, and signed-in agents have to sign in again.
+**Back it up**: it is in `.env`, or after a guided install in `.env.komodo`. Without the key the stored signing keys cannot be read: turn sign-in off and on again (or rotate the signing key) to create new ones, and signed-in agents have to sign in again.
 
 To replace the key:
 
@@ -897,7 +912,7 @@ curl -sk -X POST https://api.voipbin.test:8443/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username": "admin@localhost", "password": "admin@localhost"}'
 
-# Response: {"token": "eyJhbGciOiJIUzI1NiIs..."}
+# Response: {"username": "admin@localhost", "token": "eyJhbGciOiJIUzI1NiIs..."}
 ```
 
 **API Examples:**
@@ -925,7 +940,7 @@ curl -sk https://api.voipbin.test:8443/v1.0/customer \
 ##### 1. Verify Extensions Are Registered
 
 ```bash
-voipbin> ast pjsip show endpoints
+docker exec voipbin-ast-registrar asterisk -rx "pjsip show endpoints"
 ```
 
 ##### 2. Register a Softphone
@@ -939,13 +954,13 @@ Configure your SIP client with:
 | **Domain** | `{customer_id}.reg.voipbin.test` |
 | **Proxy** | `sip.voipbin.test:5060` |
 
-> **Tip:** Get your customer_id with `voipbin> api get /v1.0/customer`
+> **Tip:** Get your customer_id with `voipbin> api login <your admin email>` and then `voipbin> api get /v1.0/customer`
 
 ##### 3. Verify Registration
 
 ```bash
 # Check Asterisk registrations
-voipbin> ast pjsip show contacts
+docker exec voipbin-ast-registrar asterisk -rx "pjsip show contacts"
 
 # Check Kamailio location table
 voipbin> kam ul.dump
@@ -965,7 +980,7 @@ voipbin> ast core show channels
 
 ### Other Web Interfaces
 
-The RabbitMQ management UI is on `http://localhost:15672` of this host only (use an SSH tunnel from elsewhere). Its login is random per install, in `.env` (`RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS`). To enable telephony, messaging, email and AI features, add the provider keys described in [Provider keys](#provider-keys).
+The RabbitMQ management UI is on `http://localhost:15672` of this host only (use an SSH tunnel from elsewhere). Its user is `voipbin` and its password is random per install (`RABBITMQ_DEFAULT_PASS` in `.env`, or in `.env.komodo` after a guided install). To enable telephony, messaging, email and AI features, add the provider keys described in [Provider keys](#provider-keys).
 
 ---
 
@@ -1065,7 +1080,7 @@ voipbin(api)> exit
 
 | Command | Description |
 |---------|-------------|
-| `ext list` | List all extensions |
+| `ext list` | List all extensions. For all `ext` commands log in first in the same session (`api login <your admin email>`); without it the CLI tries the development seed account |
 | `ext create <ext> <pass> [name]` | Create new extension |
 | `ext delete <id>` | Delete extension by ID |
 
@@ -1106,7 +1121,6 @@ These commands use manager container CLIs for direct resource management:
 | `conference` | Conference management |
 | `conversation` | Conversation accounts and messages |
 | `talk` | Talk chat and messages |
-| `chat` | Chat room management (list/create/get/delete/participants) |
 
 **Automation:**
 
@@ -1140,7 +1154,7 @@ These commands use manager container CLIs for direct resource management:
 | `version [--json]` | Show pinned image versions (table or JSON) |
 | `update [images\|scripts\|all]` | Update Docker images or scripts (pinned repos: `update all` = full safe upgrade: backup, git pull, migrate, recreate, verify) |
 | `update --check` | Dry-run to preview updates |
-| `backup` | Full data backup (MySQL, recordings, config) into `backups/<ts>/`; the last 7 are kept |
+| `backup` | Data backup (MySQL, recordings, config; not PostgreSQL or ClickHouse) into `backups/<ts>/`; the last 7 are kept |
 | `restore <ts> --force` | Restore DATA from a backup (DESTRUCTIVE; services must be stopped except db/redis) |
 | `rollback [N]`, `rollback --list` | Replay image override snapshots. Refused when `versions.lock` exists (the normal case); for data recovery use `restore` |
 | `clean [options]` | Remove containers, data or generated files (asks for `yes`; `--force` when scripted) |
@@ -1204,14 +1218,14 @@ A new install made with `sudo ./voipbin install` deploys through [Komodo](https:
 - The container variables of the main stack (including the keys, passwords and certificates that `init.sh` generates) are stored as Komodo Variables, and the stack reads them from `.env.komodo`. `.env` keeps only the host-side values (for example the ones the host scripts read) and the empty ones.
 - Writes that used to edit `.env` in place (IP changes, certificate renewal with `install-certs.sh`, `setup-dns.sh --regenerate`) now update the Komodo Variable first and then the copy `.env.komodo`. A Variable is limited to 10,000 characters; a longer certificate chain is refused before anything is written.
 - `sudo ./voipbin doctor` fails when Komodo (core, database, authentication, agent, stack) is not healthy, like it does for the database, Redis and RabbitMQ; `sudo ./voipbin status` shows the same parts as a status list, and the check after `update all` counts a failed Komodo as a failed verification. `sudo ./voipbin komodo health` prints a one-line summary of the core, database, authentication, agent and stack state.
-- `sudo ./voipbin env check` compares `.env` (and `.env.komodo`) with `.env.template` and lists the names of keys that are missing, unknown, empty or overridden, then a `VOIPBIN_ENV:` summary line. It only reports: it never prints a value and changes nothing. Exit code 0 means nothing to fix, 30 warnings or errors, 2 a file cannot be read.
+- `sudo ./voipbin env check` compares `.env` (and `.env.komodo`) with `.env.template` and lists the names of keys that are missing or unknown and an empty API certificate or key, reports when fewer than half of the template's keys are present, then prints a `VOIPBIN_ENV:` summary line. It only reports: it never prints a value and changes nothing. Exit code 0 means nothing to fix, 30 warnings or errors, 2 a file cannot be read.
 - `sudo ./voipbin backup` also saves the Komodo database (`komodo-mongo.archive.gz`), `.env.komodo` and the API key file; `sudo ./voipbin restore` puts them back before it restores the rest. A backup taken with Komodo can only be restored on an install that runs under Komodo, and the other way round.
 
 **Security notes**
 
-- The Komodo database and `.env.komodo` hold the same secrets as `.env`, in plain text, and the Komodo admin account can run anything on this host as root. Treat the admin password (`komodo/admin-password`), the API key file (`komodo/cli-key`), `komodo/.env`, `.env.komodo` and the backups like `.env`: they are mode 600; the install files belong to the user who owns the install directory and the backups to the user who ran `voipbin backup` (root with `sudo`). The Komodo database also keeps the earlier values of changed Variables in its update history, so a backup holds old secrets too.
+- The Komodo database and `.env.komodo` hold the generated secrets (they are no longer in `.env`), in plain text, and the Komodo admin account can run anything on this host as root. Treat the admin password (`komodo/admin-password`), the API key file (`komodo/cli-key`), `komodo/.env`, `.env.komodo` and the backups like `.env`: they are mode 600; the install files belong to the user who owns the install directory and the backups to the user who ran `voipbin backup` (root with `sudo`). The Komodo database also keeps the earlier values of changed Variables in its update history, so a backup holds old secrets too.
 - Open the Komodo UI through an SSH tunnel (`ssh -L 9120:127.0.0.1:9120 <host>`, then `http://127.0.0.1:9120`); do not publish port 9120.
-- The Komodo UI can redeploy the stack. Use it to apply a changed value; a hook installed at `/usr/local/lib/voipbin/komodo-hook.sh` refuses a UI deploy while a `voipbin` command is running, so it cannot overlap one. A value you change in a Komodo Variable is kept; it reaches the containers on the next `sudo ./voipbin start` or restart.
+- The Komodo UI can redeploy the stack. Use it to apply a changed value; a hook installed at `/usr/local/lib/voipbin/komodo-hook.sh` refuses a UI deploy while a `voipbin` command is running, so it cannot overlap one. A value you change in a Komodo Variable is kept; it reaches the containers on the next `sudo ./voipbin start` or deploy from the UI, not on a `restart`, which does not recreate them.
 
 **If Komodo is down**
 
@@ -1224,7 +1238,7 @@ docker compose -p komodo -f komodo/docker-compose.yml --env-file komodo/versions
 sudo systemctl restart periphery
 ```
 
-If the Komodo database was lost, remove `komodo/.adopted` and run `sudo ./voipbin komodo setup`: it rebuilds the Variables from `.env.komodo`. `POPPY_ENCRYPTION_KEYS` is one of the required Variables, so before you do that your `docker-compose.yml` has to pass it to poppy-manager (see [Poppy manager](#poppy-manager-existing-installs)) and `.env.komodo` has to hold its value; put it in `.env.komodo`, not in `.env`. An install that already used the key has both: do not create a new one, or the stored signing keys cannot be read.
+If the Komodo database was lost, remove `komodo/.adopted` and, when its Docker volume `komodo_mongo-data` is gone too, also `komodo/.env` and `komodo/cli-key`. Move every container value you added to `.env` (for example provider keys or `PSTN_WHITELIST_IPS`) to `.env.komodo` first: `komodo setup` stops with exit code 2 while `.env` still holds one. Then run `sudo ./voipbin komodo setup`: it rebuilds the Variables from `.env.komodo`. `POPPY_ENCRYPTION_KEYS` is one of the required Variables, so before you do that your `docker-compose.yml` has to pass it to poppy-manager (see [Poppy manager](#poppy-manager-existing-installs)) and `.env.komodo` has to hold its value; put it in `.env.komodo`, not in `.env`. An install that already used the key has both: do not create a new one, or the stored signing keys cannot be read.
 
 **Existing installs are not migrated.** An install made before Komodo was added, or one set up with `init.sh` and `start.sh` only, keeps running the host `docker compose` directly; `update all` does not add Komodo. `komodo setup` refuses to run (exit code 2) on a host that already has the stack's containers, its database volume or the install marker and no Komodo files, or when docker cannot be queried. `doctor` shows a warning line for an install without Komodo.
 
@@ -1235,14 +1249,14 @@ If the Komodo database was lost, remove `komodo/.adopted` and run `sudo ./voipbi
 ### Backup, Restore and Scheduled Jobs
 
 ```bash
-sudo ./voipbin backup                    # full backup into backups/<timestamp>/ (the last 7 are kept)
+sudo ./voipbin backup                    # backup into backups/<timestamp>/ (the last 7 are kept)
 sudo ./voipbin restore                   # list the available backups
 sudo ./voipbin restore <timestamp> --force
 ```
 
 **Restoring a backup made before `poppy-manager`, or before Poppy?** Follow [Restoring a backup made before Poppy manager](#restoring-a-backup-made-before-poppy-manager) and, for a backup older than Poppy, [Restoring a backup taken before Poppy](#restoring-a-backup-taken-before-poppy), before `voipbin start`.
 
-`backup` dumps MySQL (all databases), archives the recording volumes and copies `.env`, `certs/` and `versions.lock` (plus the Komodo parts on a Komodo install). It runs while the services are up. **A backup holds your `.env` secrets in plain text**; copy it off the host. `restore` is destructive: it needs `--force` and all services stopped except `db` and `redis`, overwrites current data and flushes Redis afterwards. `rollback` is a different thing (image override history, unpinned repositories only); use `restore` for data.
+`backup` dumps MySQL (all databases), archives the recording volumes and copies `.env`, `certs/` and `versions.lock` (plus the Komodo parts on a Komodo install). It does not include PostgreSQL (knowledge bases), ClickHouse (timeline data) or `docker-compose.yml`. It runs while the services are up. **A backup holds your secrets in plain text** (`.env`, and on a Komodo install also `.env.komodo` and the Komodo database); copy it off the host. `restore` is destructive: it needs `--force` and all services stopped except `db` and `redis`, overwrites current data and flushes Redis afterwards. `rollback` is a different thing (image override history, unpinned repositories only); use `restore` for data.
 
 #### Scheduled Jobs
 
@@ -1254,7 +1268,7 @@ manager uses, no external CronJob or host crontab anywhere. The DB migration see
 |----------|---------|----------------------|---------------|
 | `number-renew` | daily | yes | Renews phone numbers via number-manager (`/v1/numbers/renew`) |
 | `execution-retention` | daily | yes | Prunes the scheduler's own execution audit rows older than 90 days |
-| `database-backup` | nightly | **no upstream**, `./scripts/start.sh` enables it | `mariadb-dump` plus gzip of `bin_manager`/`asterisk`, written to `backups/scheduled-db/` on the host (retains the newest 7) |
+| `database-backup` | nightly | **no upstream**, `./scripts/start.sh` enables it | `mariadb-dump` plus gzip of `bin_manager` only (not `asterisk`), written to `backups/scheduled-db/` on the host (retains the newest 7) |
 
 `database-backup` ships disabled in the upstream seed migration.
 `start.sh` enables it on every run (idempotent, a no-op once already
@@ -1276,9 +1290,9 @@ docker exec voipbin-schedule-mgr /app/bin/schedule-control schedule disable numb
 ```
 
 **`database-backup` vs `voipbin backup`:** these are deliberately separate and
-do not share retention or layout. `voipbin backup` (above) is a full,
-manually-triggered snapshot: MySQL + call recordings + `.env`/certs/
-`versions.lock` + a `manifest.json`, meant for disaster recovery and upgrades.
+do not share retention or layout. `voipbin backup` (above) is a
+manually-triggered snapshot: MySQL (all databases) + call recordings + `.env`/certs/
+`versions.lock` (plus the Komodo parts) + a `manifest.json`, meant for disaster recovery and upgrades.
 The scheduler's `database-backup` is a narrower, automatic
 `mariadb-dump` backup that runs unattended every night as a safety net
 between manual backups. They land in different subdirectories of `backups/` (`<ts>/` for the
@@ -1316,7 +1330,7 @@ own tables when it starts, and there is no migration path from the earlier
 layout and no data transfer between the two. Do **not** run `update all` on an
 earlier install: the services would try to create their tables on top of
 tables the old stream created. Reinstall instead: the full reset is
-`./scripts/clean.sh --volumes --purge` (or `sudo ./voipbin clean --volumes --purge`; it deletes all data), after which you
+`sudo ./voipbin clean --volumes --purge --network` (it deletes all data), after which you
 follow [Install](#install) again. To check whether an
 install is an earlier one, run:
 
@@ -1376,7 +1390,7 @@ After the merge, `docker compose config -q` should print nothing. On a Komodo in
 
 To adopt only the image digest updates of `versions.lock.dist` without a full merge, run `COMPOSE_FILE=docker-compose.yml scripts/sync-compose-images.sh` (`update all` does this as one of its steps).
 
-On a Komodo install the container variables live in Komodo (and its copy `.env.komodo`) rather than in `.env`. `sudo ./voipbin env check` compares both files with `.env.template` and lists, by name only, the keys that are missing, unknown, empty or overridden after a merge.
+On a Komodo install the container variables live in Komodo (and its copy `.env.komodo`) rather than in `.env`. `sudo ./voipbin env check` compares both files with `.env.template` and lists, by name only, the keys that are missing or unknown after a merge and an empty API certificate or key.
 
 #### Installs from before the `.dist` split
 
@@ -1765,6 +1779,8 @@ Do **not** just clone this repository and run `init.sh` in the new location. Tha
 
 **The project name.** `scripts/common.sh` (`derive_compose_project_name()`, shared by `setup-host.sh`, `start.sh`, `doctor.sh` and `setup-voip-network.sh`) takes the Compose project name from the exported `COMPOSE_PROJECT_NAME` shell variable, otherwise from the checkout directory name. It never reads `COMPOSE_PROJECT_NAME` out of `.env`. A checkout in `voipbin/sandbox/` used the name `sandbox` (volumes such as `sandbox_db_data`, network `sandbox_default`); a checkout in `voipbin/install/` defaults to `install`, so your `sandbox_*` volumes would look gone although the data is still on disk.
 
+**Before the first start (step 5).** The new `rag-manager` migrates your PostgreSQL database when it starts, and the earlier image cannot start on it afterwards. Read [rag-manager embedding model (existing installs)](#rag-manager-embedding-model-existing-installs) and do its two preparation steps: dump PostgreSQL while the old stack still runs, and, only if you need another location, add the location line to the new `voipbin/install/docker-compose.yml` after step 2.
+
 1. Clone the new repository next to your old checkout, not on top of it:
 
    ```bash
@@ -1776,6 +1792,9 @@ Do **not** just clone this repository and run `init.sh` in the new location. Tha
    ```bash
    cp /path/to/old/sandbox/.env voipbin/install/.env
    cp -r /path/to/old/sandbox/certs voipbin/install/certs
+   # init.sh normally creates these two files, but it is skipped here (step 4):
+   cp voipbin/install/docker-compose.yml.dist voipbin/install/docker-compose.yml
+   cp voipbin/install/versions.lock.dist voipbin/install/versions.lock
    # If present in the old checkout:
    cp /path/to/old/sandbox/config/dummy-gcp-credentials.json voipbin/install/config/ 2>/dev/null || true
    cp /path/to/old/sandbox/.test_data_initialized voipbin/install/ 2>/dev/null || true
@@ -1787,12 +1806,14 @@ Do **not** just clone this repository and run `init.sh` in the new location. Tha
    export COMPOSE_PROJECT_NAME=sandbox
    ```
 
+   `sudo` normally does not pass this variable on, so give it on the command line of every `sudo` call, also in later operation, for example `sudo COMPOSE_PROJECT_NAME=sandbox ./voipbin start`. Without it the command works on a project named `install` and does not find your volumes.
+
 4. **Do not run `./scripts/init.sh --yes`** on the copied `.env`. With the same mode and domain it overwrites `.env` and regenerates `JWT_KEY`, `MYSQL_ROOT_PASSWORD`, `RABBITMQ_DEFAULT_PASS`, `DATABASE_ASTERISK_PASSWORD` and `POSTGRES_PASSWORD`, which would no longer match the credentials stored in your existing database and RabbitMQ volumes. (`AMI_PASSWORD` is always the fixed `asterisk`, and an existing valid value of each of `MCP_SECRET_ENCRYPTION_KEYS`, `ENGINE_BASE_KEY_ENCRYPTION_KEYS` and `POPPY_ENCRYPTION_KEYS` is kept.) Skip `init.sh` entirely.
 
 5. Go straight to host setup, start and verify:
 
    ```bash
-   sudo ./scripts/setup-host.sh
+   sudo COMPOSE_PROJECT_NAME=sandbox ./scripts/setup-host.sh
    ./scripts/start.sh
    ./scripts/check-install.sh
    ```
@@ -1847,7 +1868,7 @@ A permission is part of the login token. After the permission changes, sign in a
 
 #### Network, ports and DNS
 
-PSTN carriers connect to the Kamailio address (`KAMAILIO_EXTERNAL_IP` in `.env`, shown by `sudo ./voipbin dns`); the media goes through the RTPEngine address (`RTPENGINE_EXTERNAL_IP`). Open these on the firewall in front of the host and forward them to those addresses:
+PSTN carriers connect to the Kamailio address (`KAMAILIO_EXTERNAL_IP` in `.env`, or in `.env.komodo` on a Komodo install; in external mode `sudo ./voipbin dns` shows it); the media goes through the RTPEngine address (`RTPENGINE_EXTERNAL_IP`). Open these on the firewall in front of the host and forward them to those addresses:
 
 | Port | Protocol | Address | Used for |
 |---|---|---|---|
@@ -1953,7 +1974,7 @@ Questions: support@voipbin.net
 
 This is the one place that lists every provider variable: AI (LLM, speech-to-text, text-to-speech), carriers, messaging and email. All providers are optional for the install. The `tts-manager` and `transcribe-manager` services do need a Google key file, described below the table. For the other providers, until a key is set, the flow actions and features that need it return a "provider not configured" error; the rest of the platform stays healthy.
 
-The services read their provider keys from their container environment. You enter a key once, in `.env`, and `docker-compose.yml` passes it to the service under the name the service reads. A key that is empty leaves its provider unavailable; nothing else is affected (the Google key file is different, see below the table). After you change a key in `.env`, run `sudo ./voipbin start` (it recreates the containers whose environment changed; a plain `restart` does not read `.env` again). Nothing is stored in the database, so a rotated key is used as soon as the service restarts. A variable that two services use has one name and one value. Back up `.env` (`voipbin backup` includes it). `init.sh` rewrites `.env` when you re-run it, so copy your provider keys back afterwards.
+The services read their provider keys from their container environment. You enter a key once, in `.env`, and `docker-compose.yml` passes it to the service under the name the service reads. A key that is empty leaves its provider unavailable; nothing else is affected (the Google key file is different, see below the table). After you change a key in `.env`, run `sudo ./voipbin start` (it recreates the containers whose environment changed; a plain `restart` does not read `.env` again). On a Komodo install a key that was already in `.env` when Komodo was set up is now the Variable `VOIPBIN__<name>`: change it there, a value in `.env` has no effect for it. Nothing is stored in the VoIPBin database, so a rotated key is used as soon as the containers that read it are recreated. A variable that two services use has one name and one value. Back up `.env` (`voipbin backup` includes it). `init.sh` rewrites `.env` when you re-run it, so copy your provider keys back afterwards.
 
 | `.env` variable | Read by | Provider |
 |---|---|---|
@@ -1980,9 +2001,9 @@ The services read their provider keys from their container environment. You ente
 
 AWS keys, an ElevenLabs key or the local speech sidecars do not replace the file. With the file in place, AWS Polly can take over when Google synthesis fails for batch speech such as `talk`, and AWS Transcribe or local speech recognition can be used for live transcription. Transcription of recordings uses Google only. The voice AI does not go through these two services, so its own speech-to-text and text-to-speech need the key file only when you choose Google for them.
 
-`MCP_SECRET_ENCRYPTION_KEYS` and `ENGINE_BASE_KEY_ENCRYPTION_KEYS` are not provider keys: they encrypt the MCP server secrets and the keys customers store for their own LLM endpoints inside ai-manager. `init.sh` generates them and keeps the values already in `.env`. A malformed value stops ai-manager from starting; an empty one lets it start with a warning, but those secrets then cannot be saved. A lost key cannot be recovered. The format is `<version>:<base64 of 32 random bytes>`, comma separated for several versions. To create one by hand: `printf '1:%s\n' "$(openssl rand -base64 32)"`. To rotate, add an entry with a higher version to the list (`1:<key1>,2:<key2>`): new data is encrypted with the highest version, and the older versions stay in the list so that what was stored under them can still be read. `POPPY_ENCRYPTION_KEYS` of poppy-manager has the same format and is described in [Poppy](#poppy-personal-agent-sign-in).
+`MCP_SECRET_ENCRYPTION_KEYS` and `ENGINE_BASE_KEY_ENCRYPTION_KEYS` are not provider keys: they encrypt the MCP server secrets and the keys customers store for their own LLM endpoints inside ai-manager. `init.sh` generates them and keeps the values already in `.env`. A Komodo install holds them as the Variables `VOIPBIN__MCP_SECRET_ENCRYPTION_KEYS` and `VOIPBIN__ENGINE_BASE_KEY_ENCRYPTION_KEYS` (copied to `.env.komodo`) and not in `.env`: change them there. A malformed value stops ai-manager from starting; an empty one lets it start with a warning, but those secrets then cannot be saved. A lost key cannot be recovered. The format is `<version>:<base64 of 32 random bytes>`, comma separated for several versions. To create one by hand: `printf '1:%s\n' "$(openssl rand -base64 32)"`. To rotate, add an entry with a higher version to the list (`1:<key1>,2:<key2>`): new data is encrypted with the highest version, and the older versions stay in the list so that what was stored under them can still be read. `POPPY_ENCRYPTION_KEYS` of poppy-manager has the same format and is described in [Poppy](#poppy-personal-agent-sign-in).
 
-`sudo ./voipbin status` shows each optional provider key as `set` (a value is in `.env`) or `empty` (never the value). A pair such as `AWS_ACCESS_KEY` with `AWS_SECRET_KEY` is `set` only when both are in `.env`.
+`sudo ./voipbin status` shows each optional provider key as `set` (a value is in `.env`) or `empty` (never the value). A pair such as `AWS_ACCESS_KEY` with `AWS_SECRET_KEY` is `set` only when both are in `.env`. On a Komodo install a key that was moved to a Komodo Variable is shown as `empty`.
 
 #### AI providers by capability
 
@@ -2188,7 +2209,7 @@ Backend source: [voipbin/monorepo](https://github.com/voipbin/monorepo). To list
 
 #### Backend Managers
 
-All managers connect to MySQL, Redis, and RabbitMQ.
+All managers connect to RabbitMQ, and all but `rag-manager` to MySQL. All but `hook-manager`, `push-manager`, `rag-manager` and `timeline-manager` also connect to Redis.
 
 | Service | Container | Purpose |
 |---------|-----------|---------|
@@ -2240,7 +2261,7 @@ All managers connect to MySQL, Redis, and RabbitMQ.
 
 ### Environment Variables Reference
 
-`.env` is written by `init.sh` from `.env.template`, which documents every key. Provider variables (AI, speech, carriers, email, push) are listed once, in [Provider keys](#provider-keys), and are not repeated here.
+`.env` is written by `init.sh` from `.env.template`, which documents every key. On a Komodo install the container values in it, including the secrets and certificates below, are then moved to Komodo Variables and `.env.komodo`: change them in the Komodo UI, not in `.env` (see [Komodo](#komodo-deployment-control-plane)). Provider variables (AI, speech, carriers, email, push) are listed once, in [Provider keys](#provider-keys), and are not repeated here.
 
 #### Core configuration
 
@@ -2284,7 +2305,7 @@ All managers connect to MySQL, Redis, and RabbitMQ.
 
 #### Google Cloud placeholders
 
-`GOOGLE_APPLICATION_CREDENTIALS` (see [Provider keys](#provider-keys)), `GCP_PROJECT_ID`, `GCP_BUCKET_NAME_MEDIA` (rag-manager, storage-manager) and `GCP_BUCKET_NAME_TMP` (api-manager, storage-manager) hold non-empty placeholders so that services such as rag-manager pass their configuration check. The placeholder key file is not enough for `tts-manager` or `transcribe-manager`, and real values are needed for file storage, RAG, text-to-speech and transcription (see [Known Limitations](#known-limitations)).
+`GOOGLE_APPLICATION_CREDENTIALS` (see [Provider keys](#provider-keys)), `GCP_PROJECT_ID`, and `GCP_BUCKET_NAME_MEDIA` (rag-manager, storage-manager) hold non-empty placeholders so that services such as rag-manager pass their configuration check. `GCP_BUCKET_NAME_TMP` (api-manager, storage-manager) is empty by default. The placeholder key file is not enough for `tts-manager` or `transcribe-manager`, and real values are needed for file storage, RAG, text-to-speech and transcription (see [Known Limitations](#known-limitations)).
 
 #### Multi-host overrides (only when the state layer runs on its own host)
 
@@ -2299,9 +2320,9 @@ All managers connect to MySQL, Redis, and RabbitMQ.
   directly, so there is no port mapping to remap behind a NAT. See the
   [External Mode](#external-mode-real-domain) section for supported
   network topologies.
-- **`bin-sentinel-manager` is not part of this Compose stack.** It requires
-  a Kubernetes API and stays out of scope for a pure Docker Compose
-  install; see [System Requirements](#system-requirements).
+- **`bin-sentinel-manager` is not part of this Compose stack.** It finds
+  Asterisk containers by name, and this stack uses other names; see
+  [System Requirements](#system-requirements).
 - **`tts-manager` and `transcribe-manager` need a Google service-account key
   file.** The placeholder that `init.sh` writes is not a usable key:
   `tts-manager` keeps restarting and transcription does not work. Point
@@ -2346,7 +2367,8 @@ sudo ./voipbin status
 # Check DNS resolution
 sudo ./voipbin dns test
 
-# Check network configuration
+# Check network configuration (on a Komodo install the configured addresses
+# are in .env.komodo, and this command shows them as not set)
 sudo ./voipbin network status
 
 # Check certificate status
@@ -2395,7 +2417,7 @@ sudo ./voipbin dns setup
 sudo ./voipbin logs -f kamailio
 
 # Verify Asterisk endpoints
-voipbin> ast pjsip show endpoints
+docker exec voipbin-ast-registrar asterisk -rx "pjsip show endpoints"
 ```
 
 If `docker compose logs asterisk-registrar` repeats `res_config_mysql.c: mysql_reconnect: MySQL RealTime: Failed to connect database server asterisk on db (err 1045)`, the realtime database password does not match. Asterisk's realtime module keeps the password in a fixed 50-byte buffer and silently truncates anything longer, so a password of more than 49 characters never matches what the database holds. `init.sh` generates a 32-character password for a dedicated user (`DATABASE_ASTERISK_USERNAME`), and `start` shortens an oversized value already in `.env`, so on such an install just run `sudo ./voipbin start` again.
@@ -2405,6 +2427,7 @@ If `.env` has no `DATABASE_ASTERISK_USERNAME` at all (an older install on the `r
 ```bash
 # Check the reg domain format
 # Should be: {customer_id}.reg.voipbin.test
+voipbin> api login <your admin email>
 voipbin> api get /v1.0/customer
 ```
 
@@ -2442,9 +2465,12 @@ docker compose ps schedule-manager
 # List seeded schedules and their enabled/last-run state
 docker exec voipbin-schedule-mgr /app/bin/schedule-control schedule list
 
-# Missing/disabled schedule rows usually mean the DB seed migration never
-# ran (fresh volume + incomplete ./scripts/init_database.sh), so re-run it:
-./scripts/init_database.sh
+# Missing schedule rows: schedule-manager seeds them with its own migrations
+# when it starts. Check their state, then the logs below:
+docker exec voipbin-schedule-mgr /app/bin/schedule-control migrate status
+
+# A disabled schedule: enable it
+docker exec voipbin-schedule-mgr /app/bin/schedule-control schedule enable <name>
 
 # Container not inspectable at all: check logs, restart
 docker compose logs schedule-manager
