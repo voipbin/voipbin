@@ -1195,7 +1195,7 @@ These commands use manager container CLIs for direct resource management:
 | `update [images\|scripts\|all]` | Update Docker images or scripts (pinned repos: `update all` = full safe upgrade: backup, git pull, migrate, recreate, verify) |
 | `update --check` | Dry-run to preview updates |
 | `backup` | Data backup (MySQL, PostgreSQL, recordings, config; not ClickHouse) into `backups/<ts>/`; the last 7 are kept |
-| `restore <ts> --force` | Restore DATA from a backup (DESTRUCTIVE; services must be stopped except db/redis) |
+| `restore <ts> --force` | Restore DATA from a backup (DESTRUCTIVE; services must be stopped except db/redis/postgres; postgres must run when the backup holds `postgres.dump`) |
 | `rollback [N]`, `rollback --list` | Replay image override snapshots. Refused when `versions.lock` exists (the normal case); for data recovery use `restore` |
 | `clean [options]` | Remove containers, data or generated files (asks for `yes`; `--force` when scripted) |
 | `config [key] [value]` | View/set CLI configuration |

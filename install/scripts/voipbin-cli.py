@@ -8663,9 +8663,9 @@ Type 'registrar <subcommand> help' for more details.
         if has_pg:
             print(f"\n{blue('==>')} Replacing the knowledge base database...")
             if not self._pg_swap():
-                print(f"{red('✗')} Restoring PostgreSQL failed. The knowledge bases are unchanged, but MySQL (and")
-                print("  recordings) are already restored from this backup. Fix the problem and run")
-                print(f"  'restore {ts} --force' again before starting services.")
+                print(f"{red('✗')} Restoring PostgreSQL did not finish: the knowledge bases are either unchanged or")
+                print("  already those of the backup. MySQL (and recordings) are restored from this backup.")
+                print(f"  Fix the problem and run 'restore {ts} --force' again before starting services.")
                 if km == "adopted":
                     self._restore_komodo_partial()
                 return
@@ -10064,8 +10064,8 @@ def render_help():
   restart [service] Restart services
   logs <service>    View logs (-f to follow)
   update [options]  Update (scripts, all, keys, --check) - 'update all' = full pinned upgrade
-  backup            Full data backup (MySQL + recordings + config) to backups/<ts>/
-  restore <ts>      Restore DATA from a backup (DESTRUCTIVE, requires --force + stopped services)
+  backup            Full data backup (MySQL, PostgreSQL, recordings, config) to backups/<ts>/
+  restore <ts>      Restore DATA incl. knowledge bases (DESTRUCTIVE, needs --force + stopped services)
 
 {blue('Advanced:')}
   dns               DNS setup for SIP domains

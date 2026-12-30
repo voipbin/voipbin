@@ -1569,8 +1569,8 @@ def group_postgres():
 
     d, ts = pg_env("g12_swap", adopted=True, pg_stdin_fail="has_db")
     cli, out, fake = pg_run(d, ts, True)
-    check("G12.9 the swap fails: knowledge bases unchanged, run again, temporary database dropped, no password change",
-          "knowledge bases are unchanged" in out and "again" in out and "Restore complete" not in out and cli.last_rc == 1
+    check("G12.9 the swap fails: says the knowledge bases are old or restored, run again, temporary database dropped, no password change",
+          "either unchanged or" in out and "again" in out and "Restore complete" not in out and cli.last_rc == 1
           and alters() == 0 and pgin().rfind("DROP DATABASE IF EXISTS voipbin_restore WITH") > pgin().find("has_db"),
           (out[-700:], pgin()[-300:]))
     d, ts = pg_env("g12_mysql", docker_fail="exec -i voipbin-db")
