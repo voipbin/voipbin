@@ -1429,6 +1429,7 @@ run_db_wait() {
     [[ "$output" == *"set MYSQL_ROOT_PASSWORD back to it"* ]]
     [[ "$output" == *"Komodo Variable VOIPBIN__MYSQL_ROOT_PASSWORD, not in .env"* ]]
     [[ "$output" == *"sudo ./voipbin start (if the guided install did not finish: sudo ./voipbin install --resume)"* ]]
+    [[ "$output" == *"run 'sudo ./voipbin update all' again after that"* ]]
     [[ "$output" == *"sudo ./voipbin clean --volumes"* ]]
     [[ "$output" != *"all volumes"* && "$output" != *"all data"* ]]
     [[ "$output" != *"initializing."* ]]
