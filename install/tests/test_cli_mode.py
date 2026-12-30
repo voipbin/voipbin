@@ -724,6 +724,24 @@ def test_clean_requires_confirmation(cli_module, tmp_dir, stub_bin, log_path):
     for name in (".env", "docker-compose.yml", "versions.lock", ".voipbin-installed"):
         assert not os.path.exists(os.path.join(project_dir, name)), name
     assert "WARNING: the database volume stays" in out, out
+    # every screen of --volumes names the same data, and only this stack's
+    def flat(text):
+        return " ".join(text.split())
+    data = ("MySQL, PostgreSQL and ClickHouse databases, call recordings, "
+            "Redis and RabbitMQ data")
+    usage = capture(cli.cmd_clean, [])
+    assert "Remove docker volumes: " + data in flat(usage), usage
+    help_text = capture(cli.cmd_help, ["clean"])
+    assert "Remove docker volumes: " + data in flat(help_text), help_text
+    rc, listing = run_main(cli_module, ["clean", "--volumes"], stdin_text="")
+    assert rc == 1, (rc, listing)
+    assert "the containers and docker volumes of the VoIPBin stack: " + data in flat(listing), listing
+    rc, done = run_main(cli_module, ["clean", "--volumes", "--force"], stdin_text="")
+    assert rc == 0, (rc, done)
+    assert "Containers and volumes of the VoIPBin stack removed" in done, done
+    for text in (usage, help_text, listing, done):
+        assert "all containers" not in text.lower(), text
+        assert "all volumes" not in text.lower() and "all data" not in text.lower(), text
     # --volumes --force removes the install marker with the data
     with open(os.path.join(project_dir, ".voipbin-installed"), "w") as f:
         f.write("{}\n")

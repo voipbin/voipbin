@@ -3120,7 +3120,7 @@ class VoIPBinCLI:
             "prepare-customer": ("Prepare the install admin's customer for PSTN calls (safe to repeat)", "prepare-customer [--admin-email <email>] [--admin-password-file <path>]\n  Ensures: identity verified, admin agent permission 33 (ProjectSuperAdmin + CustomerAdmin), billing plan\n  unlimited, and an outbound config. A missing outbound config is created with every country in the\n  destination whitelist; an EMPTY whitelist is filled the same way; a non-empty whitelist is kept.\n  It is declarative: running it again restores these settings even if you changed them on purpose\n  (admin permission lowered, whitelist emptied to block calls, billing plan). Do not run it again on an\n  install where you blocked outbound calls on purpose. A rejected identity verification is never overridden.\n  The admin password is only used to log in and is never changed: give it with --admin-password-file <path>\n  or type it at the prompt (terminal only). --admin-email defaults to the\n  admin of the guided install. 'voipbin install' runs this as its last step.\n  Last line: VOIPBIN_PREPARE: status=ok|error ...  Exit code 0 ok, 1 failure, 2 script missing"),
             "install": ("Guided install (checks, configuration, host setup, start, admin account, PSTN preparation)", "install [--yes] [--admin-email <email>] [--admin-password-file <path>]\n          [--mode internal|external --domain <d> --tls byo --cert <f> --key <f>]\n          [--web-reverse-proxy] [--resume] [--reset-admin-password]\n  install                     Interactive: asks before changing the host and for the admin email\n  install --yes --admin-email <e> --admin-password-file <path>\n                              Non-interactive; the generated admin password is written to <path> (0600,\n                              must not exist; a relative path is relative to this directory)\n  install --resume            Continue an install that stopped after the configuration step\n  --reset-admin-password      Set a new password when the admin account already exists\n  Last line: VOIPBIN_INSTALL: status=ok|error ...  Exit code 0 ok, 1 user/verification error, 2 environment error"),
             "init": ("Generate configuration only (.env, certificates)", "init [init.sh options]\n  Runs scripts/init.sh with the given options (for example --yes, --mode external ...)\n  'install' runs this for you."),
-            "clean": ("Remove containers, data or generated files", "clean [options] [--force]\n  clean --containers  Remove app containers (keeps db/redis/mq/dns)\n  clean --volumes     Remove docker volumes (database, recordings, redis, rabbitmq)\n  clean --images      Remove docker images\n  clean --network     Teardown VoIP network interfaces\n  clean --dns         Remove DNS configuration\n  clean --purge       Remove generated files (.env, certs, configs, docker-compose.yml, versions.lock)\n  clean --all         All of the above (full reset)\n  --volumes/--images/--purge/--all list what will be removed and ask for 'yes';\n  --force skips the question (required when not run from a terminal)"),
+            "clean": ("Remove containers, data or generated files", "clean [options] [--force]\n  clean --containers  Remove app containers (keeps db/redis/mq/dns)\n  clean --volumes     Remove docker volumes: MySQL, PostgreSQL and ClickHouse databases,\n                      call recordings, Redis and RabbitMQ data\n  clean --images      Remove docker images\n  clean --network     Teardown VoIP network interfaces\n  clean --dns         Remove DNS configuration\n  clean --purge       Remove generated files (.env, certs, configs, docker-compose.yml, versions.lock)\n  clean --all         All of the above (full reset)\n  --volumes/--images/--purge/--all list what will be removed and ask for 'yes';\n  --force skips the question (required when not run from a terminal)"),
             "update": ("Update the install", "update [subcommand] [--check] [--skip-backup]\n  update               Pull latest Docker images + restart services\n                       (pinned repo: pulls pinned digests only; real upgrades = 'update all')\n  update --check       Dry-run: show available image updates\n  update scripts       Update scripts/configs from GitHub (with backup)\n  update scripts --check  Dry-run: show what would change\n  update all           Full upgrade. Pinned repo: backup -> git pull -> compose pull\n                       -> migrate -> up -d -> verify (safe-ordered)\n  update all --skip-backup  Skip the automatic pre-upgrade backup (pinned repo)\n  update all --check   Dry-run: describe the upgrade plan, change nothing"),
             "backup": ("Create a full data backup", "backup\n  Dumps MySQL (all databases), archives recording volumes, and copies\n  .env/certs/versions.lock into backups/<timestamp>/ (chmod 700/600).\n  Runs while services are up (mysqldump --single-transaction).\n  Retention: last 7 backups are kept.\n  NOTE: backups contain your full .env secrets in plaintext - copy them\n  off-host (rsync/rclone) for real disaster recovery."),
             "restore": ("Restore data from a backup (DESTRUCTIVE)", "restore <timestamp> --force\n  restore              List available backups\n  restore <ts> --force Restore MySQL dump + recordings + config from backups/<ts>/\n  DESTRUCTIVE: overwrites current DATA. Requires --force AND all services\n  stopped except db and redis. Flushes Redis after import.\n  (restore = DATA from backups/. rollback = image override history, unpinned repos only.)"),
@@ -6882,7 +6882,8 @@ Type 'registrar <subcommand> help' for more details.
             print("")
             print("Options:")
             print("  --containers  Remove app containers (keeps infrastructure: db, redis, mq, dns)")
-            print("  --volumes     Remove docker volumes (database, recordings, redis/rabbitmq state)")
+            print("  --volumes     Remove docker volumes: MySQL, PostgreSQL and ClickHouse databases,")
+            print("                call recordings, Redis and RabbitMQ data")
             print("  --images      Remove docker images")
             print("  --network     Teardown VoIP network interfaces")
             print("  --dns         Remove DNS configuration")
@@ -6912,7 +6913,8 @@ Type 'registrar <subcommand> help' for more details.
         if clean_volumes or clean_images or purge:
             print(bold("This will permanently remove:"))
             if clean_volumes:
-                print("  - all containers and docker volumes: database, recordings, redis and rabbitmq state")
+                print("  - the containers and docker volumes of the VoIPBin stack: MySQL, PostgreSQL and ClickHouse")
+                print("    databases, call recordings, Redis and RabbitMQ data")
             if clean_images:
                 print("  - the docker images of this stack")
             if purge:
@@ -6959,7 +6961,7 @@ Type 'registrar <subcommand> help' for more details.
             if os.path.exists(install_marker):
                 os.remove(install_marker)
                 print("  Removed install marker")
-            print(green("✓ All containers and volumes removed"))
+            print(green("✓ Containers and volumes of the VoIPBin stack removed"))
         elif clean_containers:
             # Remove only app containers, keep infrastructure
             print("Removing app containers (keeping infrastructure)...")

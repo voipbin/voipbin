@@ -1243,7 +1243,9 @@ run_db_wait() {
     run_db_wait
     [[ "$DB_RC" -eq 0 ]]
     [[ "$SLEEPS" -eq 3 ]]
-    grep -q "can take several minutes" "$TEST_TEMP_DIR/wait.out"
+    grep -qF "Still waiting for the database (limit 10 minutes). If this is the first start, it is being initialized, which can take several minutes." "$TEST_TEMP_DIR/wait.out"
+    run grep -F "The first start initializes" "$TEST_TEMP_DIR/wait.out"
+    [[ "$status" -eq 1 ]]
 }
 
 @test "db wait: root kept off TCP still passes through the socket (1045, 1130, 3118)" {
@@ -1277,6 +1279,33 @@ run_db_wait() {
     db_fake sock 1045
     run_db_wait
     [[ "$DB_RC" -eq 0 ]]
+}
+
+@test "db wait: a refused password over TCP alone is not enough, the socket has to refuse it too" {
+    setup_db_wait
+    db_fake tcp 1045 1045 1045 1045 ok
+    db_fake sock 2002
+    run_db_wait
+    [[ "$DB_RC" -eq 0 ]]
+}
+
+@test "db wait: another server error restarts the refused-password count" {
+    setup_db_wait
+    db_fake tcp 1045 1045 3118 1045 1045 ok
+    db_fake sock 1045
+    run_db_wait
+    [[ "$DB_RC" -eq 0 ]]
+}
+
+@test "db wait: a restart count that is not a number does not stop a script with set -u" {
+    run bash -c 'set -euo pipefail
+        source "$1"
+        db_wait_sleep() { :; }
+        docker() { case "$1" in inspect) echo "running x none" ;; exec) echo 1 ;; esac; }
+        wait_for_db voipbin-db
+        echo END' _ "$SCRIPTS_DIR/common.sh"
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *END* ]]
 }
 
 @test "db wait: another server error is not a refused password, and the TCP error is kept" {
@@ -1396,7 +1425,13 @@ run_db_wait() {
     run_db_wait
     run db_wait_report voipbin-db
     [[ "$output" == *"does not fix this"* ]]
-    [[ "$output" == *"DELETES the database, call recordings"* ]]
+    [[ "$output" == *"DELETES the MySQL, PostgreSQL and ClickHouse databases, call recordings, Redis and RabbitMQ data"* ]]
+    [[ "$output" == *"set MYSQL_ROOT_PASSWORD back to it"* ]]
+    [[ "$output" == *"Komodo Variable VOIPBIN__MYSQL_ROOT_PASSWORD, not in .env"* ]]
+    [[ "$output" == *"sudo ./voipbin start (if the guided install did not finish: sudo ./voipbin install --resume)"* ]]
+    [[ "$output" == *"run 'sudo ./voipbin update all' again after that"* ]]
+    [[ "$output" == *"sudo ./voipbin clean --volumes"* ]]
+    [[ "$output" != *"all volumes"* && "$output" != *"all data"* ]]
     [[ "$output" != *"initializing."* ]]
 }
 
