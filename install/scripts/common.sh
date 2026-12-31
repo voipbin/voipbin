@@ -1096,6 +1096,15 @@ EOF
 #     intermediate the leaf still needs to chain to.
 # admin/meet/talk are plain HTTP internally (see docker-compose.yml), so
 # those three proxy over HTTP with no TLS involved.
+#
+# hook.<domain> receives channel webhooks. Only /v1.0/conversation/ goes to
+# hook-manager, over HTTPS like api-manager (it serves the same certificate,
+# verified under the api name so a certificate without the hook name still
+# works on the upstream side); every other path answers 404.
+# auto_https disable_certs keeps Caddy from asking a public CA for a name the
+# operator's certificate does not cover. The log filter cuts what follows
+# /v1.0/conversation/ from logged request URIs, because a KakaoTalk webhook
+# URL carries a secret and Caddy logs the request when the upstream fails.
 generate_caddy_config() {
     local base_domain="$1"
     local config_dir="${2:-$PROJECT_DIR/config/caddy}"
@@ -1119,8 +1128,19 @@ generate_caddy_config() {
 # Auto-generated - do not edit directly
 #
 # Terminates TLS with the operator-provided BYO certificate and routes by
-# Host header to the internal service, so api/admin/meet/talk are reachable
-# on the standard 443 port with no per-service port suffix.
+# Host header to the internal service, so api/admin/meet/talk/hook are
+# reachable on the standard 443 port with no per-service port suffix.
+{
+	auto_https disable_certs
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(?i)(/+v1\.0/+conversation/+).*" "\${1}REDACTED"
+			}
+		}
+	}
+}
 
 api.$base_domain {
 	tls $certs_dir/api/cert.pem $certs_dir/api/privkey.pem
@@ -1149,6 +1169,23 @@ talk.$base_domain {
 	tls $certs_dir/api/cert.pem $certs_dir/api/privkey.pem
 
 	reverse_proxy http://square-talk:80
+}
+
+hook.$base_domain {
+	tls $certs_dir/api/cert.pem $certs_dir/api/privkey.pem
+
+	handle /v1.0/conversation/* {
+		reverse_proxy https://hook-manager:443 {
+			transport http {
+				tls_server_name api.$base_domain
+				tls_trust_pool file $certs_dir/api/cert.pem
+			}
+		}
+	}
+
+	handle {
+		respond 404
+	}
 }
 EOF
 }

@@ -99,6 +99,7 @@ services:
     container_name: !reset null
   hook-manager:
     container_name: !reset null
+    ports: !reset []
   interpret-manager:
     container_name: !reset null
   message-manager:
@@ -110,6 +111,8 @@ services:
   pipecat-manager:
     container_name: !reset null
   pipecat-script-runner:
+    container_name: !reset null
+  poppy-manager:
     container_name: !reset null
   push-manager:
     container_name: !reset null
@@ -142,8 +145,6 @@ services:
   tts-manager-http:
     container_name: !reset null
   localtts:
-    container_name: !reset null
-  poppy-manager:
     container_name: !reset null
   webchat-manager:
     container_name: !reset null

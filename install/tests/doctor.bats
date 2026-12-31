@@ -463,6 +463,8 @@ setup_healthy_external() {
     stub_ip "203.0.113.10" yes
     stub_df 209715200
     stub_id "tester adm docker"
+    # the hook-webhook check must never reach the network from a test
+    mock_command_script "curl" 'echo -n 500'
 }
 
 # =============================================================================
@@ -1526,4 +1528,158 @@ test_data_without_marker() {
 
     [[ "$status" -eq 0 ]]
     [[ "$output" == *'DOCTOR test-data: pass dev seed is off'* ]]
+}
+
+# =============================================================================
+# Channel webhooks: port 8480 and the hook.<domain> check
+# =============================================================================
+
+stub_hook_curl() {
+    mock_command_script "curl" '
+echo "CURL:$*" >> "'"$TEST_TEMP_DIR"'/curl.log"
+echo -n '"$1"
+}
+
+publish_hook_port() {
+    printf 'services:\n  hook-manager:\n    ports:\n      - "127.0.0.1:8480:80"\n' > "$PROJECT_DIR/$1"
+}
+
+@test "hook-webhook passes on a 500 through web-proxy" {
+    setup_healthy_external
+    echo "WEB_REVERSE_PROXY=true" >> "$PROJECT_DIR/.env"
+    stub_hook_curl 500
+
+    run_doctor
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *'DOCTOR hook-webhook: pass https://hook.example.com/v1.0/conversation/ reaches hook-manager'* ]]
+    local calls
+    calls=$(cat "$TEST_TEMP_DIR/curl.log")
+    run grep -E -- '(CURL:| )-[a-zA-Z]*k|--insecure' "$TEST_TEMP_DIR/curl.log"
+    [[ "$status" -eq 1 ]]
+}
+
+@test "hook-webhook only warns when the address does not answer, exit status stays 0" {
+    setup_healthy_external
+    echo "WEB_REVERSE_PROXY=true" >> "$PROJECT_DIR/.env"
+
+    local code
+    for code in 000 200 404 502; do
+        stub_hook_curl "$code"
+        run_doctor
+        [[ "$status" -eq 0 ]]
+        [[ "$output" == *"DOCTOR hook-webhook: warn https://hook.example.com/v1.0/conversation/ -> $code"* ]]
+        [[ "$output" == *'FIX hook-webhook: '* ]]
+        [[ "$output" != *'DOCTOR hook-webhook: fail'* ]]
+    done
+}
+
+@test "hook-webhook is skipped without the web reverse proxy" {
+    setup_healthy_external
+    stub_hook_curl 500
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR hook-webhook: skip WEB_REVERSE_PROXY is not enabled'* ]]
+    [[ ! -f "$TEST_TEMP_DIR/curl.log" ]]
+}
+
+@test "a foreign listener on 127.0.0.1:8480 fails ports once the compose file publishes it" {
+    setup_healthy_external
+    publish_hook_port docker-compose.yml.dist
+    stub_ss 'tcp   LISTEN 0      128    127.0.0.1:8480     0.0.0.0:*  users:(("nginx",pid=5,fd=4))'
+
+    run_doctor
+
+    [[ "$status" -eq 1 ]]
+    [[ "$output" == *'FIX ports: sudo lsof -i :8480'* ]]
+}
+
+@test "port 8480 is not claimed when the live compose file does not publish it" {
+    setup_healthy_external
+    publish_hook_port docker-compose.yml.dist
+    printf 'services:\n  hook-manager:\n    image: x\n' > "$PROJECT_DIR/docker-compose.yml"
+    stub_ss 'tcp   LISTEN 0      128    127.0.0.1:8480     0.0.0.0:*  users:(("other",pid=5,fd=4))'
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR ports: pass'* ]]
+    [[ "$output" != *' 8480'* ]]
+}
+
+@test "a listener on another address of port 8480 is not a conflict" {
+    setup_healthy_external
+    publish_hook_port docker-compose.yml
+    stub_ss 'tcp   LISTEN 0      128    203.0.113.10:8480  0.0.0.0:*  users:(("other",pid=5,fd=4))'
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR ports: pass no conflicting listeners on'*' 8480'* ]]
+}
+
+@test "hook-webhook warns when the running conversation-manager has no webhook address" {
+    setup_healthy_external
+    echo "WEB_REVERSE_PROXY=true" >> "$PROJECT_DIR/.env"
+    stub_hook_curl 500
+    mv "$MOCK_BIN_DIR/docker" "$MOCK_BIN_DIR/docker.base"
+    mock_command_script "docker" '
+if [[ "$*" == *voipbin-conversation-mgr* && "$1" == inspect ]]; then echo "DATABASE_DSN=x"; exit 0; fi
+exec "'"$MOCK_BIN_DIR"'/docker.base" "$@"'
+
+    run_doctor
+
+    [[ "$status" -eq 0 ]]
+    [[ "$output" == *'DOCTOR hook-webhook: warn conversation-manager has no HOOK_PUBLIC_BASE_URL'* ]]
+    [[ ! -f "$TEST_TEMP_DIR/curl.log" ]]
+}
+
+@test "hook-webhook passes when the running conversation-manager has the webhook address" {
+    setup_healthy_external
+    echo "WEB_REVERSE_PROXY=true" >> "$PROJECT_DIR/.env"
+    stub_hook_curl 500
+    mv "$MOCK_BIN_DIR/docker" "$MOCK_BIN_DIR/docker.base"
+    mock_command_script "docker" '
+if [[ "$*" == *voipbin-conversation-mgr* && "$1" == inspect ]]; then echo "HOOK_PUBLIC_BASE_URL=https://hook.example.com"; exit 0; fi
+exec "'"$MOCK_BIN_DIR"'/docker.base" "$@"'
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR hook-webhook: pass'* ]]
+}
+
+@test "a commented out port line does not claim port 8480" {
+    setup_healthy_external
+    printf 'services:\n  hook-manager:\n    #  - "127.0.0.1:8480:80"\n' > "$PROJECT_DIR/docker-compose.yml"
+    stub_ss 'tcp   LISTEN 0      128    127.0.0.1:8480     0.0.0.0:*  users:(("other",pid=5,fd=4))'
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR ports: pass'* ]]
+    [[ "$output" != *' 8480'* ]]
+}
+
+@test "our running hook-manager holding port 8480 is not a conflict" {
+    setup_healthy_external
+    publish_hook_port docker-compose.yml
+    stub_ss 'tcp   LISTEN 0      128    127.0.0.1:8480     0.0.0.0:*  users:(("docker-proxy",pid=5,fd=4))'
+    mv "$MOCK_BIN_DIR/docker" "$MOCK_BIN_DIR/docker.base"
+    mock_command_script "docker" '
+if [[ "$*" == *"ps --status running --format"* ]]; then echo hook-manager; exit 0; fi
+exec "'"$MOCK_BIN_DIR"'/docker.base" "$@"'
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR ports: pass'* ]]
+}
+
+@test "hook-webhook is skipped and not probed while the stack is not running" {
+    setup_healthy_external
+    echo "WEB_REVERSE_PROXY=true" >> "$PROJECT_DIR/.env"
+    stub_docker_doctor stack-down
+    stub_hook_curl 500
+
+    run_doctor
+
+    [[ "$output" == *'DOCTOR hook-webhook: skip stack not running'* ]]
+    [[ ! -f "$TEST_TEMP_DIR/curl.log" ]] || ! grep -q 'hook.example.com' "$TEST_TEMP_DIR/curl.log"
 }

@@ -229,9 +229,10 @@ services:
   # Caddy - Web reverse proxy for port-less external URLs (VOIP-1325)
   # External mode only, opt-in: .env sets COMPOSE_PROFILES=web-proxy when
   # init.sh --web-reverse-proxy was used. Terminates TLS with the operator's
-  # BYO certificate and routes api/admin/meet/talk by Host header, so those
-  # are reachable on the standard 443 port instead of the individual
+  # BYO certificate and routes api/admin/meet/talk/hook by Host header, so
+  # those are reachable on the standard 443 port instead of the individual
   # :8443/:3003/:3004/:3005 host ports the default external-mode install uses.
+  # hook.<domain> only forwards /v1.0/conversation/ to hook-manager.
   web-proxy:
     image: caddy:2-alpine
     logging: *default-logging
@@ -267,6 +268,7 @@ services:
       - square-admin
       - square-meet
       - square-talk
+      - hook-manager
 
   # ===========================================================================
   # SIP Edge Layer (Kamailio + RTPEngine)
@@ -910,7 +912,7 @@ services:
     command: ./conference-manager
 
   conversation-manager:
-    image: voipbin/bin-conversation-manager@sha256:dde60cff826ff17edc97e098b7ec87080d7f7ca08682f2a18d9f45542cfd33f5
+    image: voipbin/bin-conversation-manager@sha256:a5d188d9c728aca8d1a3218bfc5871ff0d4fb7bf1c921dbf19d6f921f027b741
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -935,6 +937,9 @@ services:
       - REDIS_DATABASE=1
       - PROMETHEUS_ENDPOINT=/metrics
       - PROMETHEUS_LISTEN_ADDRESS=:2112
+      # Public address of the webhook receiver, registered at LINE when a LINE
+      # account is saved (README.md "Receiving Messages From Channels")
+      - HOOK_PUBLIC_BASE_URL=https://hook.${BASE_DOMAIN:-voipbin.test}
     command: ./conversation-manager
 
   customer-manager:
@@ -1061,7 +1066,7 @@ services:
     command: ./flow-manager
 
   hook-manager:
-    image: voipbin/bin-hook-manager@sha256:c35155dccb35c9bc4448275f0d6201f1d0593153f01e4e097ee79800d7f01fd3
+    image: voipbin/bin-hook-manager@sha256:1198f854b8593f3f496654e97c308bb039188614c824904b2fafbe6dc3b78b52
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]
@@ -1071,6 +1076,10 @@ services:
       start_period: 20s
     container_name: voipbin-hook-mgr
     restart: always
+    ports:
+      # Loopback only: for a reverse proxy that you run directly on this host
+      # (README.md "Receiving Messages From Channels"). web-proxy does not use it.
+      - "127.0.0.1:8480:80"
     depends_on:
       db:
         condition: service_healthy

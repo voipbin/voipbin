@@ -103,9 +103,10 @@ Options:
   --check-only        Validate only; install nothing
   --domain <d>        Base domain to validate against (default: BASE_DOMAIN
                       from .env)
-  --web-reverse-proxy Also require SAN coverage for admin/meet/talk (VOIP-1325
-                      Caddy reverse proxy; default: only checked when
-                      WEB_REVERSE_PROXY=true is already in .env)
+  --web-reverse-proxy Also require SAN coverage for admin/meet/talk, and warn
+                      when hook is missing (VOIP-1325 Caddy reverse proxy;
+                      default: only checked when WEB_REVERSE_PROXY=true is
+                      already in .env)
   -h, --help          Show this help
 USAGE
 }
@@ -271,6 +272,10 @@ validate_cert() {
             die 1 "certificate does not cover required web-reverse-proxy names: ${proxy_missing[*]}"
         fi
         log_info "  SAN covers web-reverse-proxy names (admin/meet/talk.$d)"
+        # hook.<d> is only needed to receive channel webhooks: warn, never refuse.
+        if ! san_covers_name "hook.$d" "$sans"; then
+            log_warn "  Certificate SAN does not cover hook.$d: LINE, WhatsApp and KakaoTalk cannot deliver messages to this install until it does."
+        fi
     fi
 
     # Expiry: warn under 30 days (an already-expired cert also lands here)
@@ -479,9 +484,21 @@ recreate_services() {
     local running_services
     running_services="$(cd "$PROJECT_DIR" && docker compose ps --services --status running 2>/dev/null || true)"
 
+    local proxy_recreated="false"
     if grep -qx "api-manager" <<< "$running_services"; then
         log_info "  Recreating api-manager and hook-manager (env-baked certs)..."
-        (cd "$PROJECT_DIR" && compose_exec rm -sf api-manager hook-manager && compose_exec up -d api-manager hook-manager) || return $?
+        local recreate=(api-manager hook-manager)
+        # Komodo removes a service together with the services that depend on
+        # it, so this rm also takes web-proxy and the web apps. Naming
+        # web-proxy in "up" creates them again (the web apps as its
+        # dependencies), also on an install that lost them in an earlier run.
+        local profiles
+        profiles="$(get_env_var "$ENV_FILE" COMPOSE_PROFILES)"
+        if [[ "$(komodo_mode)" == "adopted" && ",${profiles// /}," == *",web-proxy,"* ]]; then
+            recreate+=(web-proxy)
+            proxy_recreated="true"
+        fi
+        (cd "$PROJECT_DIR" && compose_exec rm -sf api-manager hook-manager && compose_exec up -d "${recreate[@]}") || return $?
     else
         log_info "  api-manager not running — skipping recreate (certs apply on next start)"
     fi
@@ -499,7 +516,7 @@ recreate_services() {
     # (e.g. via the certbot --deploy-hook recipe below) updates the files
     # and recreates api-manager/kamailio but leaves Caddy silently serving
     # the old certificate on 443 until something restarts it by hand.
-    if grep -qx "web-proxy" <<< "$running_services"; then
+    if [[ "$proxy_recreated" == "true" ]] || grep -qx "web-proxy" <<< "$running_services"; then
         log_info "  Restarting web-proxy (file-mounted certs)..."
         (cd "$PROJECT_DIR" && compose_exec restart web-proxy) || return $?
     else

@@ -289,7 +289,7 @@ step_setup_web_proxy() {
     # web-proxy service) - the Caddyfile is read INSIDE that container, so its
     # tls directive must use the container-internal path, not $PROJECT_DIR/certs.
     generate_caddy_config "$base_domain" "$PROJECT_DIR/config/caddy" "/certs"
-    log_info "  Generated Caddyfile for api/admin/meet/talk.$base_domain"
+    log_info "  Generated Caddyfile for api/admin/meet/talk/hook.$base_domain"
 
     if [[ -n "${SUDO_USER:-}" && -d "$PROJECT_DIR/config/caddy" ]]; then
         chown -R "$SUDO_USER" "$PROJECT_DIR/config/caddy" 2>/dev/null || true
