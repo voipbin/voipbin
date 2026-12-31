@@ -474,6 +474,10 @@ moved to a Komodo Variable also shows `empty`).
   file, which push-manager reads as "not configured" and still starts. Do not
   point it at the dummy GCP file: that parses as a service account.
 
+### Call recording upload
+
+`asterisk-call-proxy` and `asterisk-conference-proxy` (the `voip-asterisk-proxy` image) upload finished recordings to `recording/` in `RECORDING_BUCKET_NAME` (`GCP_BUCKET_NAME_MEDIA`). The key reaches them like it reaches the other Google services: the host file named by `GOOGLE_APPLICATION_CREDENTIALS` is mounted at `/tmp/google_service_account.json`. The proxy reads that file when `GOOGLE_APPLICATION_CREDENTIALS_JSON` is empty, and this install only uses the file. `asterisk-registrar-proxy` does not record. With the dummy key file only the upload fails. There is no new `.env` key. See the README section "Call recordings and file storage".
+
 ### Local speech sidecars
 
 `localstt` and `localtts` are compose profiles (`local-stt`, `local-tts`), off
