@@ -1194,8 +1194,8 @@ These commands use manager container CLIs for direct resource management:
 | `version [--json]` | Show pinned image versions (table or JSON) |
 | `update [images\|scripts\|all]` | Update Docker images or scripts (pinned repos: `update all` = full safe upgrade: backup, git pull, migrate, recreate, verify) |
 | `update --check` | Dry-run to preview updates |
-| `backup` | Data backup (MySQL, recordings, config; not PostgreSQL or ClickHouse) into `backups/<ts>/`; the last 7 are kept |
-| `restore <ts> --force` | Restore DATA from a backup (DESTRUCTIVE; services must be stopped except db/redis) |
+| `backup` | Data backup (MySQL, PostgreSQL, recordings, config; not ClickHouse) into `backups/<ts>/`; the last 7 are kept |
+| `restore <ts> --force` | Restore DATA from a backup (DESTRUCTIVE; services must be stopped except db/redis/postgres; postgres must run when the backup holds `postgres.dump`) |
 | `rollback [N]`, `rollback --list` | Replay image override snapshots. Refused when `versions.lock` exists (the normal case); for data recovery use `restore` |
 | `clean [options]` | Remove containers, data or generated files (asks for `yes`; `--force` when scripted) |
 | `config [key] [value]` | View/set CLI configuration |
@@ -1296,7 +1296,17 @@ sudo ./voipbin restore <timestamp> --force
 
 **Restoring a backup made before `poppy-manager`, or before Poppy?** Follow [Restoring a backup made before Poppy manager](#restoring-a-backup-made-before-poppy-manager) and, for a backup older than Poppy, [Restoring a backup taken before Poppy](#restoring-a-backup-taken-before-poppy), before `voipbin start`.
 
-`backup` dumps MySQL (all databases), archives the recording volumes and copies `.env`, `certs/` and `versions.lock` (plus the Komodo parts on a Komodo install). It does not include PostgreSQL (knowledge bases), ClickHouse (timeline data) or `docker-compose.yml`. It runs while the services are up. **A backup holds your secrets in plain text** (`.env`, and on a Komodo install also `.env.komodo` and the Komodo database); copy it off the host. `restore` is destructive: it needs `--force` and all services stopped except `db` and `redis`, overwrites current data and flushes Redis afterwards. `rollback` is a different thing (image override history, unpinned repositories only); use `restore` for data.
+`backup` dumps MySQL (all databases) and PostgreSQL (the knowledge bases, `postgres.dump`), archives the recording volumes and copies `.env`, `certs/` and `versions.lock` (plus the Komodo parts on a Komodo install). It does not include ClickHouse (timeline data) or `docker-compose.yml`. It runs while the services are up. **A backup holds your secrets and the text of your knowledge bases in plain text** (`.env`, on a Komodo install also `.env.komodo` and the Komodo database, and `postgres.dump`); copy it off the host. `restore` is destructive: it needs `--force` and all services stopped except `db`, `redis` and `postgres`, overwrites current data and flushes Redis afterwards. `rollback` is a different thing (image override history, unpinned repositories only); use `restore` for data.
+
+**PostgreSQL in backup and restore.**
+
+- `backup` needs the `postgres` service running. `voipbin stop` (without `--all`) stops it too: start it again with `sudo ./voipbin start postgres`. When the dump fails the whole backup fails, so `update all` stops there as well. Only an install whose `docker-compose.yml` has no `postgres` service is backed up without it, and `backup` says so.
+- For a backup that holds `postgres.dump`, `restore` needs `postgres` running. It loads the dump into a second database first and then renames it over the live one, so the knowledge bases stay as they were when anything fails before that, and tables that are not in the backup do not remain. While it runs the disk has to hold the knowledge bases twice, and a large one takes several minutes (the search index is built again). Database-level settings and grants you added by hand are not restored. If a restore is interrupted, run the same command again.
+- The password of the database role is set when its volume is first created and is not part of the dump. `restore` sets it to the `POSTGRES_PASSWORD` of the restored configuration (when `postgres` is running), so a backup of one install can be restored on another. For RabbitMQ see the next paragraph.
+- A backup made without `postgres.dump` leaves the knowledge bases as they are.
+- A dump that was taken before the current `rag-manager` build is converted again after the restore. With a real Google key that is at least one billed request per chunk (see [rag-manager embedding model](#rag-manager-embedding-model-existing-installs)).
+
+**Restoring on another install.** `restore` does not change the RabbitMQ password, which the broker keeps from the first start of its volume. After restoring a backup of another install, the services that use RabbitMQ cannot log in until the broker's password matches the restored `RABBITMQ_DEFAULT_PASS`.
 
 #### Scheduled Jobs
 
@@ -1331,7 +1341,7 @@ docker exec voipbin-schedule-mgr /app/bin/schedule-control schedule disable numb
 
 **`database-backup` vs `voipbin backup`:** these are deliberately separate and
 do not share retention or layout. `voipbin backup` (above) is a
-manually-triggered snapshot: MySQL (all databases) + call recordings + `.env`/certs/
+manually-triggered snapshot: MySQL (all databases) + PostgreSQL (knowledge bases) + call recordings + `.env`/certs/
 `versions.lock` (plus the Komodo parts) + a `manifest.json`, meant for disaster recovery and upgrades.
 The scheduler's `database-backup` is a narrower, automatic
 `mariadb-dump` backup that runs unattended every night as a safety net
@@ -1646,7 +1656,7 @@ Before `update all`:
    ```
 
    Check in Google's documentation that the location serves `gemini-embedding-001`; not every location does. The line is only in your compose file: add it again if you later copy `docker-compose.yml.dist` over it. A `GCP_REGION` left in `.env` or in a Komodo Variable can stay (`env check` lists it as `INFO UNKNOWN`).
-2. Recommended: dump the PostgreSQL database. `sudo ./voipbin backup` does not include it. The dump holds the text of your knowledge bases, so keep it outside the checkout, readable only by you. The command has to end without an error and the file must not be empty:
+2. Recommended: have a dump of the PostgreSQL database. A backup holds one (`backups/<timestamp>/postgres.dump`; check with `sudo ls -l backups/<timestamp>/`) when `voipbin backup` or `update all` was started after a `git pull` that brought PostgreSQL into `backup`. There is none with `--skip-backup`, with `update all` on an install without `versions.lock`, in backups made before that pull, or with an `update all` started without pulling first: then dump it yourself. The dump holds the text of your knowledge bases, so keep it outside the checkout, readable only by you. The command has to end without an error and the file must not be empty:
 
    ```bash
    (umask 077; docker exec voipbin-postgres pg_dump -U voipbin -Fc -d bin_manager > "$HOME/rag-before-upgrade-$(date +%Y%m%d-%H%M%S).dump") && ls -l "$HOME"/rag-before-upgrade-*.dump
@@ -1682,7 +1692,7 @@ If you go back to a release from before this `rag-manager` build, keep only `rag
 
 Run the `sed` and `grep` lines again after every later sync. The other services run their earlier builds, and no data is lost. Going back past `poppy-manager` has further steps, see [Poppy manager](#going-back-to-the-release-before-poppy-manager). If the new image never started (for example `update all` stopped before it recreated the containers), this start is its first one: add the location line above if you need it, and take the dump first if you have none. To return to the current release afterwards, run `git checkout HEAD -- docker-compose.yml.dist versions.lock.dist scripts/` and `sudo ./voipbin update all`.
 
-Running the previous `rag-manager` image instead needs the PostgreSQL dump taken before the upgrade and the `GCP_REGION` line in its `environment` list, and loses everything added to knowledge bases since the upgrade.
+Running the previous `rag-manager` image instead needs a PostgreSQL dump taken before the upgrade and the `GCP_REGION` line in its `environment` list, and loses everything added to knowledge bases since the upgrade. A backup that holds `postgres.dump` of that time provides the dump: run `restore` **before** you check out the older `scripts/`, because older versions do not restore knowledge bases and still report the restore as complete. After such a restore, `SELECT version FROM schema_migrations` shows the schema of the dump (`docker exec voipbin-postgres psql -U voipbin -d bin_manager -c "SELECT version FROM schema_migrations"`). Only when it shows 2 and the `GCP_REGION` line is there is keeping the new image not needed.
 
 #### Poppy manager (existing installs)
 
@@ -1782,7 +1792,7 @@ These steps return to the release just before this one and keep what changed in 
    ```
 
 7. `COMPOSE_FILE="$PWD/docker-compose.yml" bash scripts/sync-compose-images.sh`.
-8. Keep `rag-manager` on its new image, or it restarts over and over (see [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back)):
+8. Keep `rag-manager` on its new image, or it restarts over and over, unless you restored a schema 2 PostgreSQL dump and `rag-manager` has the `GCP_REGION` line (see [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back)):
 
    ```bash
    sed -i 's|voipbin/bin-rag-manager@sha256:[0-9a-f]*|voipbin/bin-rag-manager@sha256:bab07f76308fc0e0651fb58d23150a317b804b675353499a4d14695b52c3fbff|' docker-compose.yml
@@ -1809,19 +1819,19 @@ docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_
 sudo zgrep -c 'CREATE TABLE `poppy_data_imports`' backups/<timestamp>/mysql.sql.gz
 ```
 
-When it prints `0`, do this after `restore` has printed `Restore complete` (it refuses while services other than `db` and `redis` run; do not drop anything then) and **before `voipbin start`**, whichever release you run afterwards (also in the recovery after a failed `update all`):
+When it prints `0`, do this after `restore` has printed `Restore complete` (it refuses while services other than `db`, `redis` and `postgres` run; do not drop anything then) and **before `voipbin start`**, whichever release you run afterwards (also in the recovery after a failed `update all`):
 
 ```bash
 docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS poppy_poppies, poppy_keys, poppy_grants, poppy_authorization_codes, poppy_device_codes, poppy_refresh_tokens, poppy_data_imports, poppy_schema_migrations"'
 ```
 
-**If you also go back to the previous release** (the recovery after a failed `update all`), remove the new service before you sync the previous files, or the sync stops because `docker-compose.yml` still names `poppy-manager`: run `docker compose rm -sf poppy-manager`, delete its block from `docker-compose.yml`, and make sure `webchat-manager` has the two Poppy lines of step 6 of [Going back](#going-back-to-the-release-before-poppy-manager). Do not start the stack before that. Also keep `rag-manager` on its new image: after the sync and before you start, run the `sed` and `grep` lines of [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back).
+**If you also go back to the previous release** (the recovery after a failed `update all`), remove the new service before you sync the previous files, or the sync stops because `docker-compose.yml` still names `poppy-manager`: run `docker compose rm -sf poppy-manager`, delete its block from `docker-compose.yml`, and make sure `webchat-manager` has the two Poppy lines of step 6 of [Going back](#going-back-to-the-release-before-poppy-manager). Do not start the stack before that. Also keep `rag-manager` on its new image: after the sync and before you start, run the `sed` and `grep` lines of [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back) (not needed when the restore brought back a schema 2 dump and `rag-manager` has the `GCP_REGION` line, see [rag-manager embedding model](#rag-manager-embedding-model-existing-installs)).
 
 Do **not** run `scripts/poppy-rollback.sql` after restoring such a backup: it would overwrite the restored data. On this release `poppy-manager` copies the restored data again. A newer backup needs none of this. If the backup is also older than Poppy, continue with the next section.
 
 #### Restoring a backup taken before Poppy
 
-`restore` imports the old data but does not remove the new Poppy tables, and it leaves your `docker-compose.yml` and `versions.lock` as they are. When the new services start on such a database, webchat-manager and conversation-manager stop on a failing migration. After `restore` and **before `voipbin start`** (also when you restored because `update all` failed and you go back to the older images), do this with the `db` container running. When you go back to older images, also run the `sed` and `grep` lines of [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back) after the sync; do not start the services before you finish the steps below:
+`restore` imports the old data but does not remove the new Poppy tables, and it leaves your `docker-compose.yml` and `versions.lock` as they are. When the new services start on such a database, webchat-manager and conversation-manager stop on a failing migration. After `restore` and **before `voipbin start`** (also when you restored because `update all` failed and you go back to the older images), do this with the `db` container running. When you go back to older images, also run the `sed` and `grep` lines of [Keeping the new rag-manager image when you go back](#keeping-the-new-rag-manager-image-when-you-go-back) after the sync (not needed when the restore brought back a schema 2 dump and `rag-manager` has the `GCP_REGION` line); do not start the services before you finish the steps below:
 
 1. Check the restored schema versions:
 
@@ -1914,7 +1924,7 @@ Do **not** just clone this repository and run `init.sh` in the new location. Tha
 
 **The project name.** `scripts/common.sh` (`derive_compose_project_name()`, shared by `setup-host.sh`, `start.sh`, `doctor.sh` and `setup-voip-network.sh`) takes the Compose project name from the exported `COMPOSE_PROJECT_NAME` shell variable, otherwise from the checkout directory name. It never reads `COMPOSE_PROJECT_NAME` out of `.env`. A checkout in `voipbin/sandbox/` used the name `sandbox` (volumes such as `sandbox_db_data`, network `sandbox_default`); a checkout in `voipbin/install/` defaults to `install`, so your `sandbox_*` volumes would look gone although the data is still on disk.
 
-**Before the first start (step 5).** The new `rag-manager` migrates your PostgreSQL database when it starts, and the earlier image cannot start on it afterwards. Read [rag-manager embedding model (existing installs)](#rag-manager-embedding-model-existing-installs) and do its two preparation steps: dump PostgreSQL while the old stack still runs, and, only if you need another location, add the location line to the new `voipbin/install/docker-compose.yml` after step 2.
+**Before the first start (step 5).** The new `rag-manager` migrates your PostgreSQL database when it starts, and the earlier image cannot start on it afterwards. Read [rag-manager embedding model (existing installs)](#rag-manager-embedding-model-existing-installs) and do its two preparation steps: dump PostgreSQL while the old stack still runs (a backup of the old checkout does not hold it, so this dump stays necessary), and, only if you need another location, add the location line to the new `voipbin/install/docker-compose.yml` after step 2.
 
 1. Clone the new repository next to your old checkout, not on top of it:
 
