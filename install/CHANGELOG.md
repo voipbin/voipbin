@@ -177,7 +177,7 @@ records where this directory came from.)
   docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "SHOW COLUMNS FROM conference_conferences LIKE \"tm_timeout\""'
   ```
 
-  When the last command prints a row, use `2`; when it prints nothing, use `1`; when it fails, do not force anything.
+  When the last command prints a row, use `2`; when it prints nothing, use `1`; when it fails, do not force anything. The `start` below is also meant for web reverse proxy installs: by the time the new services start, `update all` has already written the new images into your `docker-compose.yml`.
 
   ```bash
   docker compose run --rm --no-deps --entrypoint /app/bin/conference-control conference-manager migrate force <1 or 2>
