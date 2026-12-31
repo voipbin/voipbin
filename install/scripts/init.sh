@@ -4,8 +4,9 @@
 #
 # Usage: ./scripts/init.sh [OPTIONS]   (or: sudo ./voipbin init [OPTIONS])
 #
-# Does not require root. As root it also installs the mkcert CA and sets up DNS;
-# without root, sudo ./scripts/setup-host.sh does that afterwards.
+# Does not require root. In internal mode a root run also writes the Corefile, sets
+# up DNS and, when it uses mkcert, installs the mkcert CA; without root,
+# sudo ./scripts/setup-host.sh does that afterwards. External mode does none of it.
 
 set -e
 
@@ -93,7 +94,7 @@ Options:
                               together, or neither.
   --yes, -y                   Answer yes to all prompts (non-interactive)
   --force-reinit              Rewrite .env for a new mode or domain (internal
-                              mode: also the Corefile; external mode: also
+                              mode: as root also the Corefile; external mode: also
                               installs --cert/--key; never touches the database; prints the
                               live-state follow-up steps on completion).
                               Copy .env first: the new one has new passwords
@@ -430,7 +431,7 @@ check_existing_env_compat() {
         check_web_reverse_proxy_restated "$existing_web_reverse_proxy" \
             "--force-reinit requires re-passing --web-reverse-proxy explicitly"
 
-        log_warn "--force-reinit: rewriting .env (internal mode: also the Corefile; external mode: also the certificates) for mode=$INIT_MODE domain=$TARGET_DOMAIN"
+        log_warn "--force-reinit: rewriting .env (internal mode: as root also the Corefile; external mode: also the certificates) for mode=$INIT_MODE domain=$TARGET_DOMAIN"
         return 0
     fi
 
@@ -574,7 +575,7 @@ generate_api_cert() {
             # Use mkcert for locally-trusted certificates
             mkcert -cert-file "$cert_dir/cert.pem" -key-file "$cert_dir/privkey.pem" \
                 voipbin.test "*.voipbin.test" localhost 127.0.0.1 ::1 "$host_ip" 2>/dev/null
-            log_info "  Created API certificate (mkcert - browser trusted)"
+            log_info "  Created API certificate (signed by the mkcert CA)"
         else
             # Fallback to self-signed OpenSSL certificate
             openssl req -x509 -nodes -days 365 -newkey rsa:4096 \
@@ -829,7 +830,7 @@ main() {
             # Auto-default (internal mode only): mkcert if available, else
             # selfsigned — current behavior.
             if check_mkcert; then
-                log_info "  mkcert found - will generate browser-trusted certificates"
+                log_info "  mkcert found - will generate certificates signed by the mkcert CA"
                 if [[ $EUID -eq 0 ]]; then
                     setup_mkcert_ca
                 else
@@ -1386,7 +1387,7 @@ EOF
     if [[ "$INIT_TLS_MODE" == "byo" ]]; then
         log_info "  SSL Certs:      operator-provided (BYO), managed via scripts/install-certs.sh"
     elif [[ "$USE_MKCERT" == "true" ]]; then
-        log_info "  SSL Certs:      mkcert (browser-trusted)"
+        log_info "  SSL Certs:      signed by the mkcert CA"
     else
         log_warn "  SSL Certs:      self-signed (start.sh replaces them with mkcert certificates)"
         echo ""

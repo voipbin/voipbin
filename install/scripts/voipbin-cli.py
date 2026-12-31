@@ -3131,7 +3131,7 @@ class VoIPBinCLI:
             "webhook": ("Webhook operations", "webhook <action> [options]\n  Type 'webhook help' for more details"),
             "hook": ("Test webhook operations", "hook <action> [options]\n  Type 'hook help' for more details"),
             "config": ("View/set configuration", "config [key] [value]\n  config                Show all settings\n  config log_lines 100  Set value\n  config reset          Reset to defaults"),
-            "dns": ("DNS setup for SIP domains", "dns [status|list|setup|regenerate|test]\n  dns status       Check DNS configuration\n  dns list         List all DNS domains and their purposes\n  dns setup        Setup DNS forwarding to CoreDNS (requires sudo)\n  dns regenerate   Regenerate Corefile and restart CoreDNS (requires sudo)\n  dns test         Test domain resolution"),
+            "dns": ("DNS setup for SIP domains", "dns [status|list|setup|regenerate|test]\n  dns status       Check DNS configuration\n  dns list         List all DNS domains and their purposes\n  dns setup        Setup DNS forwarding to CoreDNS (requires sudo)\n  dns regenerate   Regenerate Corefile and restart CoreDNS if it is running (requires sudo)\n  dns test         Test domain resolution"),
             "certs": ("Manage SSL certificates", "certs [status|trust]\n  certs status   Check certificate configuration\n  certs trust    Install the mkcert CA of root (for your own browser run mkcert -install as your user)"),
             "network": ("Manage VoIP network interfaces", "network [status|setup|teardown]\n  network status                       Show current network configuration\n  network setup                        Setup VoIP network interfaces\n  network setup --external-ip X.X.X.X  Setup with fixed external IP\n  network teardown                     Remove VoIP network interfaces"),
             "prepare-customer": ("Prepare the install admin's customer for PSTN calls (safe to repeat)", "prepare-customer [--admin-email <email>] [--admin-password-file <path>]\n  Ensures: identity verified, admin agent permission 33 (ProjectSuperAdmin + CustomerAdmin), billing plan\n  unlimited, and an outbound config. A missing outbound config is created with every country in the\n  destination whitelist; an EMPTY whitelist is filled the same way; a non-empty whitelist is kept.\n  It is declarative: running it again restores these settings even if you changed them on purpose\n  (admin permission lowered, whitelist emptied to block calls, billing plan). Do not run it again on an\n  install where you blocked outbound calls on purpose. A rejected identity verification is never overridden.\n  The admin password is only used to log in and is never changed: give it with --admin-password-file <path>\n  or type it at the prompt (terminal only). --admin-email defaults to the\n  admin of the guided install. 'voipbin install' runs this as its last step.\n  Last line: VOIPBIN_PREPARE: status=ok|error ...  Exit code 0 ok, 1 failure, 2 script missing"),
@@ -5836,7 +5836,7 @@ Type 'registrar <subcommand> help' for more details.
             ca_check = run_cmd("mkcert -check 2>&1")
             if "is not installed" in ca_check.lower():
                 print(f"  {yellow('!')} mkcert CA: {yellow('not installed')}")
-                print(f"      Run 'certs trust' to install CA for browser-trusted certificates")
+                print(f"      Run 'mkcert -install' as your own user (with sudo, 'certs trust' installs the CA of root)")
             else:
                 print(f"  {green('●')} mkcert CA: trust store not checked")
         else:
@@ -5866,7 +5866,7 @@ Type 'registrar <subcommand> help' for more details.
         print()
 
     def certs_trust(self):
-        """Install mkcert CA for browser-trusted certificates"""
+        """Install the mkcert CA of the user that runs the CLI (root with sudo)"""
         print(f"\n{bold('Installing mkcert CA')}")
         print("-" * 50)
 
@@ -6274,15 +6274,17 @@ Type 'registrar <subcommand> help' for more details.
         print("  This step changes the host:")
         if self._domain_mode() == "external":
             print("    - creates the VoIP network interfaces (veth pairs) and the compose network")
+            print("    - adds the Kamailio and RTPEngine addresses to the host's network interface (not when pinned)")
             print("  DNS and certificates stay operator-managed in external mode.")
         else:
             print(f"    - points /etc/resolv.conf at the bundled CoreDNS (backup: /etc/resolv.conf.voipbin-backup)")
             print("      and restarts systemd-resolved / NetworkManager where present")
             print("    - creates the VoIP network interfaces (veth pairs) and the compose network")
+            print("    - adds the Kamailio and RTPEngine addresses to the host's network interface (not when pinned)")
             print("    - installs mkcert and trusts its local CA when available")
         print("  To undo later: sudo ./voipbin clean --dns, sudo ./voipbin clean --network,")
         print("                 sudo ./scripts/setup-dns.sh --uninstall")
-        print("  The VoIP interfaces do not survive a reboot; 'sudo ./voipbin start' recreates them.")
+        print("  The VoIP interfaces and the added addresses do not survive a reboot; 'sudo ./voipbin start'\n  recreates them. 'clean --network' does not remove the added addresses.")
 
     def _install_inspect_containers(self, project_dir, strict=False):
         """docker inspect of the project's containers. A failing docker command

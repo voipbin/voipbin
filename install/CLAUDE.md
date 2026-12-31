@@ -325,8 +325,8 @@ switch on an existing `.env`. Escape hatches: full reset
 from internal to external mode; always combine `--volumes` and `--purge`. This also
 removes the live `docker-compose.yml`/`versions.lock`, re-copied fresh from
 `docker-compose.yml.dist`/`versions.lock.dist` on the next `init.sh` run) or
-`init.sh --force-reinit` (rewrites `.env`; in internal mode also the Corefile and any missing
-certificates; in external mode it installs the `--cert`/`--key` certificate
+`init.sh --force-reinit` (rewrites `.env`; in internal mode also any missing certificates, and the
+Corefile when it runs as root, otherwise `setup-host.sh` or `start.sh` writes it; in external mode it installs the `--cert`/`--key` certificate
 over the existing files; never the database
 and never `docker-compose.yml`/`versions.lock` — see "docker-compose.yml.dist
 vs docker-compose.yml"/"versions.lock.dist vs versions.lock" above — and
@@ -424,7 +424,7 @@ An install from before this change needs the compose lines before
   sudo apt install mkcert && mkcert -install
   ```
 
-The `./scripts/init.sh` script auto-generates `.env` with detected values. If `mkcert` is installed, it creates browser-trusted certificates. Otherwise, it falls back to self-signed certificates, which `start.sh` replaces with mkcert ones in internal mode.
+The `./scripts/init.sh` script auto-generates `.env` with detected values. If `mkcert` is installed, it creates certificates signed by the mkcert CA; browsers trust them once that CA is in the trust store of your user (`setup-host.sh` or `mkcert -install`). Otherwise, it falls back to self-signed certificates, which `start.sh` replaces with mkcert ones in internal mode.
 
 ### Encryption keys for stored secrets
 
@@ -622,7 +622,7 @@ cat /etc/resolver/voipbin.test
 # Configure DNS forwarding again (does not write the Corefile)
 sudo ./scripts/setup-dns.sh
 
-# Rewrite the Corefile and restart CoreDNS
+# Rewrite the Corefile and restart CoreDNS if it is running
 sudo ./scripts/setup-dns.sh --regenerate
 ```
 
@@ -922,7 +922,7 @@ sudo grep -hs '^HOST_EXTERNAL_IP=' .env .env.komodo      # Configured IP
 sudo CAROOT="$(mkcert -CAROOT)" ./voipbin network setup
 sudo ./voipbin start
 
-# Rewrite the Corefile and restart CoreDNS. If the IP changed, this also updates the
+# Rewrite the Corefile and restart CoreDNS if it is running. If the IP changed, this also updates the
 # addresses and the certificate, but does not add the addresses to the host
 sudo CAROOT="$(mkcert -CAROOT)" ./voipbin dns regenerate
 ```
@@ -995,7 +995,8 @@ Key services:
   replace `GCP_PROJECT_ID` / `GCP_BUCKET_NAME_MEDIA` and
   `GOOGLE_APPLICATION_CREDENTIALS` in `.env` (in the `VOIPBIN__` Komodo
   Variables on a Komodo install). Uploaded files also need `GCP_BUCKET_NAME_TMP`
-  (empty by default, set it in `.env` on both kinds of install)
+  (empty by default; set it in `.env`, or in the Variable
+  `VOIPBIN__GCP_BUCKET_NAME_TMP` if a Komodo install has it)
 - `timeline-manager` - Call timeline analytics, backed by the local `clickhouse`
   service
 - `schedule-manager` - Platform-internal cron (VOIP-1281): number renewal,
@@ -1089,7 +1090,7 @@ sudo ./scripts/setup-host.sh
 
 Do not delete `certs/` and re-run `init` for this: `init` creates a new `.env` with new secrets, and a Komodo-managed install refuses it.
 
-After this, `https://api.voipbin.test:8443` will be trusted automatically.
+After this, your browsers on this host trust `https://api.voipbin.test:8443`. A browser on another machine does not.
 
 ## Test Data Setup
 
