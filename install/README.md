@@ -362,8 +362,11 @@ sudo ./scripts/setup-host.sh
 
 In external mode this only ensures the compose docker network exists
 (fresh hosts have none until the first `docker compose up`) and creates
-the VoIP network interfaces (internal veth pairs + secondary external addresses, see
-"Internal Interfaces" in `install/CLAUDE.md`). mkcert and DNS steps are
+the VoIP network interfaces (internal veth pairs, see "Internal Interfaces" in
+`install/CLAUDE.md`). It also adds `KAMAILIO_EXTERNAL_IP` and
+`RTPENGINE_EXTERNAL_IP` as secondary addresses to the network interface of the
+default route, unless the host already has them or you pinned them with
+`--kamailio-ip` and `--rtpengine-ip`. mkcert and DNS steps are
 skipped; TLS and DNS are operator-managed.
 
 #### Step 5: Start and verify (unprivileged)
@@ -655,7 +658,7 @@ If your host IP changes (e.g., after reboot, hibernate, or network change), the 
 
 **Automatic detection happens when running:**
 - `sudo ./voipbin start`: Checks IP at startup
-- `sudo ./voipbin dns regenerate`: Always rewrites the Corefile and restarts CoreDNS; updates the addresses and the certificate only when the IP changed
+- `sudo ./voipbin dns regenerate`: Always rewrites the Corefile and restarts CoreDNS if it is running; updates the addresses and the certificate only when the IP changed
 - `sudo ./voipbin network setup`: Checks and updates if changed
 
 **Manual verification:**
@@ -670,7 +673,7 @@ ip -4 addr
 sudo CAROOT="$(mkcert -CAROOT)" ./voipbin network setup
 sudo ./voipbin start
 
-# Rewrite the Corefile and restart CoreDNS. If the IP changed, this also updates the
+# Rewrite the Corefile and restart CoreDNS if it is running. If the IP changed, this also updates the
 # addresses and the certificate, but does not add the addresses to the host
 sudo CAROOT="$(mkcert -CAROOT)" ./voipbin dns regenerate
 ```
@@ -743,7 +746,7 @@ SIP phones and softphones on your network can use the install's DNS:
 
 #### Browser-Trusted Certificates (Recommended)
 
-If `mkcert` is installed before initialization, all certificates are automatically trusted by your browser:
+A browser trusts the certificates only when the mkcert CA that signed them is in the trust store of your user. `sudo ./scripts/setup-host.sh` (the guided install runs it too) installs mkcert when it is missing and adds the CA of the user who called `sudo`. A browser on another machine does not trust it. To install mkcert and its CA yourself before initialization:
 
 ```bash
 # Install mkcert and its CA
@@ -1039,7 +1042,7 @@ sudo ./voipbin doctor                # read-only diagnosis with the exact fix pe
 sudo ./voipbin start                 # apply a changed .env (recreates containers whose environment changed)
 ```
 
-`restart` does not read `.env` again; use `start` after you change a value in `.env`. On a Komodo install every command that starts, stops or removes containers goes through Komodo (see [Komodo](#komodo-deployment-control-plane)). Undo the host changes of the install with `sudo ./voipbin clean --dns` and `sudo ./voipbin clean --network`; `clean` with `--volumes`, `--images`, `--purge` or `--all` lists what it removes and asks for `yes` (`--force` skips the question).
+`restart` does not read `.env` again; use `start` after you change a value in `.env`. On a Komodo install every command that starts, stops or removes containers goes through Komodo (see [Komodo](#komodo-deployment-control-plane)). Undo the host changes of the install with `sudo ./voipbin clean --dns` and `sudo ./voipbin clean --network`. The Kamailio and RTPEngine addresses that the install added to the network interface stay until a reboot; remove them earlier with `sudo ip addr del <address>/<prefix> dev <interface>`. `clean` with `--volumes`, `--images`, `--purge` or `--all` lists what it removes and asks for `yes` (`--force` skips the question).
 
 ### The Interactive CLI
 
@@ -1132,7 +1135,7 @@ voipbin(api)> exit
 | `dns list` | List all DNS domains and their purposes |
 | `dns test` | Test domain resolution |
 | `dns setup` | Configure DNS forwarding on the host and start CoreDNS when it is not running; does not write the Corefile |
-| `dns regenerate` | Rewrite the Corefile and restart CoreDNS; when the host IP changed, also update the addresses and the certificate (see [Dynamic IP Detection](#dynamic-ip-detection-after-rebootnetwork-change)) |
+| `dns regenerate` | Rewrite the Corefile and restart CoreDNS if it is running; when the host IP changed, also update the addresses and the certificate (see [Dynamic IP Detection](#dynamic-ip-detection-after-rebootnetwork-change)) |
 | `network status` | Show network configuration |
 | `network setup` | Create VoIP network interfaces |
 | `network teardown` | Remove VoIP network interfaces |
@@ -1195,7 +1198,7 @@ These commands use manager container CLIs for direct resource management:
 | `update [images\|scripts\|all]` | Update Docker images or scripts (pinned repos: `update all` = full safe upgrade: backup, git pull, migrate, recreate, verify) |
 | `update --check` | Dry-run to preview updates |
 | `backup` | Data backup (MySQL, PostgreSQL, recordings, config; not ClickHouse) into `backups/<ts>/`; the last 7 are kept. Exit code `0` only when the backup was made |
-| `restore <ts> --force` | Restore DATA from a backup (DESTRUCTIVE; services must be stopped except db/redis/postgres/rabbitmq; postgres must run when the backup holds `postgres.dump`, rabbitmq when the backup's RabbitMQ password differs). Exit code `0` only for the list and a completed restore |
+| `restore <ts> --force` | Restore DATA from a backup (DESTRUCTIVE; services must be stopped except db/redis/postgres/rabbitmq; postgres must run when the backup holds `postgres.dump`, rabbitmq when the backup's RabbitMQ password differs; for the commands see [Backup, Restore and Scheduled Jobs](#backup-restore-and-scheduled-jobs)). Exit code `0` only for the list and a completed restore |
 | `rollback [N]`, `rollback --list` | Replay image override snapshots. Refused when `versions.lock` exists (the normal case); for data recovery use `restore` |
 | `clean [options]` | Remove containers, data or generated files (asks for `yes`; `--force` when scripted) |
 | `config [key] [value]` | View/set CLI configuration |
@@ -1291,7 +1294,17 @@ If the Komodo database was lost, remove `komodo/.adopted` and, when its Docker v
 ```bash
 sudo ./voipbin backup                    # backup into backups/<timestamp>/ (the last 7 are kept)
 sudo ./voipbin restore                   # list the available backups
+
+# Restore on the same install: stop everything, then start only the data services
+# (for another server see "Restoring on another install" below)
+sudo ./voipbin stop --all
+sudo ./voipbin start db
+sudo ./voipbin start redis
+sudo ./voipbin start postgres            # leave out if your docker-compose.yml has no postgres service
+sudo ./voipbin start rabbitmq
+sudo docker ps                           # repeat until all of them are healthy
 sudo ./voipbin restore <timestamp> --force
+sudo ./voipbin start                     # only after "Restore complete" and the steps for older backups below
 ```
 
 **Restoring a backup made before `poppy-manager`, or before Poppy?** Follow [Restoring a backup made before Poppy manager](#restoring-a-backup-made-before-poppy-manager) and, for a backup older than Poppy, [Restoring a backup taken before Poppy](#restoring-a-backup-taken-before-poppy), before `voipbin start`.
@@ -2225,7 +2238,7 @@ to it is saved but answered with an error.
 
 This is the one place that lists every provider variable: AI (LLM, speech-to-text, text-to-speech), carriers, messaging and email. All providers are optional for the install. The `tts-manager` and `transcribe-manager` services do need a Google key file, described below the table. For the other providers, until a key is set, the flow actions and features that need it return a "provider not configured" error; the rest of the platform stays healthy.
 
-The services read their provider keys from their container environment. You enter a key once, in `.env`, and `docker-compose.yml` passes it to the service under the name the service reads. A key that is empty leaves its provider unavailable; nothing else is affected (the Google key file is different, see below the table). After you change a key in `.env`, run `sudo ./voipbin start` (it recreates the containers whose environment changed; a plain `restart` does not read `.env` again). On a Komodo install a key that was already in `.env` when Komodo was set up is now the Variable `VOIPBIN__<name>`: change it there, a value in `.env` has no effect for it. Nothing is stored in the VoIPBin database, so a rotated key is used as soon as the containers that read it are recreated. A variable that two services use has one name and one value. Back up `.env` (`voipbin backup` includes it). `init.sh` rewrites `.env` when you re-run it, so copy your provider keys back afterwards.
+The services read their provider keys from their container environment. You enter a key once, in `.env` (on a Komodo install a key that was moved to a Variable is changed there, see below), and `docker-compose.yml` passes it to the service under the name the service reads. A key that is empty leaves its provider unavailable; nothing else is affected (the Google key file is different, see below the table). After you change a key in `.env`, run `sudo ./voipbin start` (it recreates the containers whose environment changed; a plain `restart` does not read `.env` again). On a Komodo install a key that was already in `.env` when Komodo was set up is now the Variable `VOIPBIN__<name>`: change it there, a value in `.env` has no effect for it. Nothing is stored in the VoIPBin database, so a rotated key is used as soon as the containers that read it are recreated. A variable that two services use has one name and one value. Back up `.env` (`voipbin backup` includes it). `init.sh` rewrites `.env` when you re-run it, so copy your provider keys back afterwards.
 
 | `.env` variable | Read by | Provider |
 |---|---|---|
@@ -2693,7 +2706,7 @@ cat /etc/resolver/voipbin.test
 # Configure DNS forwarding again (starts CoreDNS when it is not running)
 sudo ./voipbin dns setup
 
-# Rewrite the Corefile and restart CoreDNS (names resolve to wrong
+# Rewrite the Corefile and restart CoreDNS if it is running (names resolve to wrong
 # addresses; after a host IP change follow "Dynamic IP Detection" above instead)
 sudo ./voipbin dns regenerate
 ```
