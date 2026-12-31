@@ -186,7 +186,7 @@ The last output line is `VOIPBIN_INSTALL: status=ok ...` or `VOIPBIN_INSTALL: st
 
 Re-running `install` on a finished install changes nothing. If an install stopped after the configuration step (for example a failed image pull), fix the cause and continue with `sudo ./voipbin install --resume`; it keeps the existing `.env` and starts again at the Komodo step. Do not use `--resume` on a server that was installed with the script flow and is already running. If VoIP network interfaces (`kamailio-int`, `rtpengine-int`) are left from a removed install, step 1 stops with exit 2 and tells you to run `sudo ./voipbin clean --network --force` first, because next to a new compose network they cut container traffic. If a database volume exists but `.env` is missing, `install` stops instead of generating new passwords that would not match the data.
 
-To undo the host changes later, see `sudo ./voipbin clean --dns` and `--network` in [Day-to-Day Operations](#day-to-day-operations).
+What `sudo ./voipbin clean --dns` and `--network` undo on the host, and what stays, is described in [Day-to-Day Operations](#day-to-day-operations).
 
 ### Install with the Scripts
 
@@ -360,13 +360,14 @@ generates no Corefile and no self-signed certificates.
 sudo ./scripts/setup-host.sh
 ```
 
-In external mode this only ensures the compose docker network exists
+In external mode this ensures the compose docker network exists
 (fresh hosts have none until the first `docker compose up`) and creates
 the VoIP network interfaces (internal veth pairs, see "Internal Interfaces" in
 `install/CLAUDE.md`). It also adds `KAMAILIO_EXTERNAL_IP` and
 `RTPENGINE_EXTERNAL_IP` as secondary addresses to the network interface of the
 default route, unless the host already has them or you pinned them with
-`--kamailio-ip` and `--rtpengine-ip`. mkcert and DNS steps are
+`--kamailio-ip` and `--rtpengine-ip`. If you ran init with
+`--web-reverse-proxy`, it also writes the Caddyfile (`config/caddy/Caddyfile`). mkcert and DNS steps are
 skipped; TLS and DNS are operator-managed.
 
 #### Step 5: Start and verify (unprivileged)
@@ -1042,7 +1043,7 @@ sudo ./voipbin doctor                # read-only diagnosis with the exact fix pe
 sudo ./voipbin start                 # apply a changed .env (recreates containers whose environment changed)
 ```
 
-`restart` does not read `.env` again; use `start` after you change a value in `.env`. On a Komodo install every command that starts, stops or removes containers goes through Komodo (see [Komodo](#komodo-deployment-control-plane)). Undo the host changes of the install with `sudo ./voipbin clean --dns` and `sudo ./voipbin clean --network`. The Kamailio and RTPEngine addresses that the install added to the network interface stay until a reboot; remove them earlier with `sudo ip addr del <address>/<prefix> dev <interface>`. `clean` with `--volumes`, `--images`, `--purge` or `--all` lists what it removes and asks for `yes` (`--force` skips the question).
+`restart` does not read `.env` again; use `start` after you change a value in `.env`. On a Komodo install every command that starts, stops or removes containers goes through Komodo (see [Komodo](#komodo-deployment-control-plane)). Undo the host changes of the install with `sudo ./voipbin clean --dns` and `sudo ./voipbin clean --network`. The Kamailio and RTPEngine addresses that the install added to the network interface stay until a reboot; remove them earlier with `sudo ip addr del <address>/<prefix> dev <interface>`. In internal mode mkcert and its trusted CA stay too. `clean` with `--volumes`, `--images`, `--purge` or `--all` lists what it removes and asks for `yes` (`--force` skips the question).
 
 ### The Interactive CLI
 
@@ -1959,7 +1960,9 @@ Do **not** just clone this repository and run `init.sh` in the new location. Tha
 
 **The project name.** `scripts/common.sh` (`derive_compose_project_name()`, shared by `setup-host.sh`, `start.sh`, `doctor.sh` and `setup-voip-network.sh`) takes the Compose project name from the exported `COMPOSE_PROJECT_NAME` shell variable, otherwise from the checkout directory name. It never reads `COMPOSE_PROJECT_NAME` out of `.env`. A checkout in `voipbin/sandbox/` used the name `sandbox` (volumes such as `sandbox_db_data`, network `sandbox_default`); a checkout in `voipbin/install/` defaults to `install`, so your `sandbox_*` volumes would look gone although the data is still on disk.
 
-**Before the first start (step 5).** The new `rag-manager` migrates your PostgreSQL database when it starts, and the earlier image cannot start on it afterwards. Read [rag-manager embedding model (existing installs)](#rag-manager-embedding-model-existing-installs) and do its two preparation steps: dump PostgreSQL while the old stack still runs (a backup of the old checkout does not hold it, so this dump stays necessary), and, only if you need another location, add the location line to the new `voipbin/install/docker-compose.yml` after step 2.
+**Before the first start (step 5).** While the old stack still runs, stop every campaign in `run`: do the steps under "Campaigns" in the Upgrade notes of [CHANGELOG.md](CHANGELOG.md). A campaign left in `run` can start dialing as soon as the new services are up, and your carrier bills those calls.
+
+The new `rag-manager` migrates your PostgreSQL database when it starts, and the earlier image cannot start on it afterwards. Read [rag-manager embedding model (existing installs)](#rag-manager-embedding-model-existing-installs) and do its two preparation steps: dump PostgreSQL while the old stack still runs (a backup of the old checkout does not hold it, so this dump stays necessary), and, only if you need another location, add the location line to the new `voipbin/install/docker-compose.yml` after step 2.
 
 1. Clone the new repository next to your old checkout, not on top of it:
 

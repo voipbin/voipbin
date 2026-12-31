@@ -76,6 +76,7 @@ records where this directory came from.)
 
 ### Fixed
 
+- Corrects more install docs and messages: what stays on the host after `clean`, when browsers trust the mkcert certificates, the `update` subcommands in the CLI help, the Caddyfile step of an external-mode setup, and stopping campaigns before the first start when you migrate from voipbin/sandbox. Only text changes; no command, option or value changes.
 - Corrects install docs, comments and messages that did not match what the scripts do, including the restore commands in the README, when setup writes the Corefile and installs the mkcert CA, the SIP and media addresses that setup adds to the host, and when `dns regenerate` restarts CoreDNS. Only text changes; no command, option or value changes.
 - Call and conference recordings can be uploaded: the Asterisk proxies now get the Google key file, like the other Google services. You still need a real key file and recording bucket, and an existing install has to add two lines to `docker-compose.yml` (see Upgrade notes and the README section "Call recordings and file storage").
 - Campaign dialing: a deleted outdial target could be dialed, an empty destination slot was treated as a number, and `campaign-manager` could stop when dialing was reached.

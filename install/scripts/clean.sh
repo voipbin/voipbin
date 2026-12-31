@@ -25,7 +25,7 @@ show_usage() {
     echo "  --network   Teardown VoIP network interfaces"
     echo "  --dns       Remove DNS configuration"
     echo "  --purge     Remove generated files (.env, certs, configs)"
-    echo "  --all       All of the above (full reset to pre-init state)"
+    echo "  --all       All of the above (full reset)"
     echo "  -h, --help  Show this help message"
     echo ""
     echo "Examples:"
@@ -33,9 +33,10 @@ show_usage() {
     echo "  voipbin> clean --images             # Remove only docker images"
     echo "  voipbin> clean --purge              # Remove only .env/certs/configs"
     echo "  voipbin> clean --volumes --purge    # Remove volumes and generated files"
-    echo "  voipbin> clean --all                # Full reset to pre-init state"
+    echo "  voipbin> clean --all                # Full reset"
     echo ""
     echo "Note: Services will be stopped automatically if running."
+    echo "      Addresses the install added to the network interface stay until a reboot."
     echo ""
 }
 
