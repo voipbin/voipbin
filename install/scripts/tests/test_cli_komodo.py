@@ -73,18 +73,51 @@ echo "DOCKER:$*" >> "__LOG__"
 echo "ENV:${COMPOSE_ENV_FILES-unset}:$1 $2" >> "__ENVLOG__"
 T="__TMP__"
 if [[ -s "$T/docker_fail" ]] && printf '%s' "$*" | grep -qEf "$T/docker_fail"; then exit 1; fi
+if [[ "$1" == exec && "$*" == *"-u rabbitmq"* ]]; then
+  if [[ "$*" == *check_running* ]]; then
+    [[ -f "$T/rabbit_dead" ]] && exit 69
+    exit "$(cat "$T/rabbit_ready_rc" 2>/dev/null || echo 0)"
+  fi
+  if [[ "$*" == *list_users* ]]; then
+    [[ -f "$T/rabbit_dies_after_list" ]] && touch "$T/rabbit_dead"
+    if [[ -f "$T/rabbit_users" ]]; then cat "$T/rabbit_users"; else echo '[{"user":"voipbin","tags":["administrator"]}]'; fi
+    exit "$(cat "$T/rabbit_list_rc" 2>/dev/null || echo 0)"
+  fi
+  if [[ "$*" == *change_password* ]]; then
+    cat >> "$T/rabbit_stdin"; echo "RABBITSTDIN-END" >> "$T/rabbit_stdin"
+    [[ -f "$T/rabbit_hang" ]] && exec sleep 30
+    [[ -f "$T/rabbit_dies_after_change" ]] && touch "$T/rabbit_dead"
+    if [[ -f "$T/rabbit_change_fail_later" ]]; then
+      if [[ -f "$T/rabbit_changed" ]]; then exit 70; fi; touch "$T/rabbit_changed"; fi
+    exit "$(cat "$T/rabbit_change_rc" 2>/dev/null || echo 0)"
+  fi
+  exit 0
+fi
 case "$1 $2" in
   "info "*) exit 0;;
   "ps -a") cat "$T/docker_ps_all" 2>/dev/null; exit 0;;
   "volume ls") cat "$T/docker_volumes" 2>/dev/null; exit 0;;
   "compose config") if [[ "$3" == "--services" ]]; then cat "$T/compose_services" 2>/dev/null || echo app
-      elif [[ "$3" == "--format" ]]; then cat "$T/compose_json" 2>/dev/null; fi; exit 0;;
+      elif [[ "$3" == "--format" ]]; then
+        echo "CONFIGENV:${COMPOSE_ENV_FILES-unset}:${RABBITMQ_DEFAULT_PASS-unset}" >> "__ENVLOG__"
+        # the backup's view: its env files are named, or its .env has been copied into place
+        f=compose_json
+        if [[ "${COMPOSE_ENV_FILES-}" == *backups/* ]]; then
+          [[ -f "$T/compose_json_backup" ]] && f=compose_json_backup
+        elif grep -qs ENV_BACKUP .env; then
+          if [[ -f "$T/compose_json_restored" ]]; then f=compose_json_restored
+          elif [[ -f "$T/compose_json_backup" ]]; then f=compose_json_backup; fi
+        fi
+        cat "$T/$f" 2>/dev/null; fi; exit 0;;
   "compose ps")
      if [[ "$3" == "-a" && "$4" == "-q" ]]; then echo "vfy-app"; exit 0; fi
      if [[ "$3" == "-q" ]]; then echo "cid-$4"; exit 0; fi
      if [[ "$3" == "--services" ]]; then cat "$T/ps_services" 2>/dev/null; exit 0; fi
      cat "$T/ps_status" 2>/dev/null; exit 0;;
   "ps --format")
+     if [[ "$*" == *"com.docker.compose.service=rabbitmq"* ]]; then
+       if [[ "$*" == *"com.docker.compose.project=proj "* ]]; then cat "$T/rabbit_ps" 2>/dev/null; else echo other-stack-rabbitmq-1; fi
+       exit 0; fi
      if [[ "$*" == *"--filter"* ]]; then cat "$T/docker_ps_stack" 2>/dev/null; else cat "$T/docker_ps" 2>/dev/null; fi
      exit 0;;
   "inspect cid-"*) echo healthy; exit 0;;
@@ -118,7 +151,10 @@ def docker_cfg(**files):
     """Set the content of the stub's data files (None removes the file)."""
     for name in ("docker_fail", "docker_ps_all", "docker_ps", "docker_volumes", "compose_services",
                  "ps_services", "ps_status", "docker_ps_stack", "redis_reply",
-                 "compose_json", "pg_stdin_fail", "pg_dump_partial", "alter_fail_later", "altered"):
+                 "compose_json", "pg_stdin_fail", "pg_dump_partial", "alter_fail_later", "altered",
+                 "compose_json_backup", "compose_json_restored", "rabbit_ps", "rabbit_users", "rabbit_list_rc",
+                 "rabbit_ready_rc", "rabbit_change_rc", "rabbit_change_fail_later", "rabbit_changed",
+                 "rabbit_dead", "rabbit_dies_after_list", "rabbit_dies_after_change", "rabbit_hang"):
         path = os.path.join(TMP, name)
         if name in files and files[name] is not None:
             with open(path, "w") as f:
@@ -127,7 +163,7 @@ def docker_cfg(**files):
             os.remove(path)
         elif name in files and files[name] is None and os.path.exists(path):
             os.remove(path)
-    for p in (LOG, ENVLOG, os.path.join(TMP, "pg_stdin")):
+    for p in (LOG, ENVLOG, os.path.join(TMP, "pg_stdin"), os.path.join(TMP, "rabbit_stdin")):
         open(p, "w").close()
 
 
@@ -1411,7 +1447,7 @@ def group_restore():
     docker_cfg(docker_fail=r"exec -i voipbin-db", docker_ps="voipbin-db\nvoipbin-redis\nvoipbin-komodo-mongo\n", docker_ps_stack="voipbin-db\nvoipbin-redis\n")
     with NoBridge() as fake:
         rc, out = run_main(["restore", ts, "--force"])
-        check("G9.19 none: a failed MySQL import still exits 0 (unchanged)", rc == 0 and "MySQL import failed" in out, (rc, out[-200:]))
+        check("G9.19 none: a failed MySQL import exits 1", rc == 1 and "MySQL import failed" in out, (rc, out[-200:]))
     docker_cfg()
 
     # --- the Redis flush is judged by the OK reply, not by the exit code (NOAUTH exits 0), and a
@@ -1596,7 +1632,7 @@ def group_postgres():
             cli, out, fake = pg_run(d, ts, adopted)
             check("G12.11 adopted=%s, %s: refused before anything changes, says what to do" % (adopted, label),
                   want in out and not changed() and "CREATE DATABASE" not in pgin() and "DOCKER:stop" not in dlog()
-                  and "Restore complete" not in out and cli.last_rc == (1 if adopted else 0), (out[-500:], cli.last_rc))
+                  and "Restore complete" not in out and cli.last_rc == 1, (out[-500:], cli.last_rc))
         d, ts = pg_env("g12_rag", adopted=adopted, extra_ps="voipbin-rag-mgr\n")
         cli, out, fake = pg_run(d, ts, adopted)
         check("G12.12 adopted=%s: rag-manager still running is refused; postgres is allowed; the hint starts it too" % adopted,
@@ -1624,8 +1660,9 @@ def group_postgres():
           "Restore complete" in out and "may not be able to" in out and alters() == 0, out[-600:])
     d, ts = pg_env("g12_old_unread", dump=False, docker_fail="config --services")
     cli, out, fake = pg_run(d, ts)
-    check("G12.17 old backup, unreadable service list: warns and restores",
-          "Restore complete" in out and "password was not checked" in out and alters() == 0, out[-500:])
+    check("G12.17 old backup, unreadable service list: refused before anything changes, says how to fix it",
+          "could not read the service list" in out and ".env" in out and not changed() and cli.last_rc == 1
+          and "Restore complete" not in out, out[-500:])
     d, ts = pg_env("g12_old_none", dump=False, running=False, services="db\n")
     docker_cfg(docker_ps="", compose_services="db\n")
     cli, out, fake = pg_run(d, ts)
@@ -1640,8 +1677,8 @@ def group_postgres():
     for adopted in (False, True):
         d, ts = pg_env("g12_alter%d" % adopted, adopted=adopted, docker_fail="read -r VB_PW")
         cli, out, fake = pg_run(d, ts, adopted)
-        check("G12.20 adopted=%s: setting the password fails: not reported complete, run again (exit %d)" % (adopted, adopted),
-              "Restore is not complete" in out and "Restore complete" not in out and cli.last_rc == int(adopted),
+        check("G12.20 adopted=%s: setting the password fails: not reported complete, run again, exit 1" % adopted,
+              "Restore is not complete" in out and "Restore complete" not in out and cli.last_rc == 1,
               (out[-500:], cli.last_rc))
     d, ts = pg_env("g12_second", adopted=True, alter_fail_later="1")
     cli, out, fake = pg_run(d, ts, True)
@@ -1682,6 +1719,352 @@ def group_postgres():
     cli, out, fake = pg_run(d, ts)
     cli, out, fake = pg_run(d, ts)
     check("G12.26 the lock is released: the next restore in the same process runs", "Restore complete" in out, out[-400:])
+    docker_cfg()
+
+
+# ==============================================================================
+# G13 RabbitMQ password in restore
+# ==============================================================================
+RABBIT = "proj-rabbitmq-1"
+NEW_PW = SENTINEL + "-live"
+OLD_PW = SENTINEL + "-backup$x \"q\" 'z'"
+
+
+def rabbit_json(user="voipbin", password=NEW_PW):
+    env = {"RABBITMQ_DEFAULT_USER": user, "RABBITMQ_DEFAULT_PASS": password}
+    env = {k: v.replace("$", "$$") for k, v in env.items() if v is not None}
+    return json.dumps({"services": {"rabbitmq": {"environment": env},
+                                    "postgres": {"environment": {"POSTGRES_PASSWORD": "pg"}}}})
+
+
+def rabbit_env(name, adopted=False, up=True, backup=None, current=None, services="db\nredis\nrabbitmq\n",
+               extra_ps="", config_env=True, **cfg):
+    """backup/current: compose config of the backup's env files and of the live ones."""
+    d = project(name, adopted=adopted, versions_lock=True)
+    stack = "voipbin-db\nvoipbin-redis\n" + (RABBIT + "\n" if up else "") + extra_ps
+    docker_cfg(docker_ps=stack + "voipbin-komodo-mongo\n", docker_ps_stack=stack,
+               docker_ps_all="voipbin-db\nvoipbin-redis\nvoipbin-komodo-core\nvoipbin-komodo-mongo\n",
+               compose_services=services, compose_json=current or rabbit_json(),
+               compose_json_backup=backup, rabbit_ps=RABBIT + "\n" if up else "", **cfg)
+    ts = make_backup(d, adopted)
+    if not config_env:
+        os.remove(os.path.join(d, "backups", ts, "config", ".env"))
+    return d, ts
+
+
+def rabbit_run(d, ts, adopted=False, wait=0, **fake_attrs):
+    saved = CLI.RABBIT_READY_WAIT
+    CLI.RABBIT_READY_WAIT = wait
+    try:
+        with fake_time():
+            with (Fake(**fake_attrs) if adopted else NoBridge()) as fake:
+                cli, out = restore(d, ts, fake)
+    finally:
+        CLI.RABBIT_READY_WAIT = saved
+    return cli, out
+
+
+def rabbit_stdin():
+    with open(os.path.join(TMP, "rabbit_stdin")) as f:
+        return f.read()
+
+
+def sets():
+    return rabbit_stdin().count("RABBITSTDIN-END")
+
+
+def env_text(d):
+    with open(os.path.join(d, ".env")) as f:
+        return f.read()
+
+
+def untouched(d, out):
+    return (not changed() and "CREATE DATABASE" not in pgin() and "DOCKER:stop" not in dlog() and sets() == 0
+            and env_text(d) == INTERNAL_ENV and "Restore complete" not in out and "Restoring from" not in out)
+
+
+def group_rabbitmq():
+    print("G13 RabbitMQ")
+    for adopted in (False, True):
+        tag = "adopted=%s" % adopted
+        start = "voipbin start rabbitmq" if adopted else "docker compose up -d rabbitmq"
+        restart = "voipbin restart rabbitmq" if adopted else "docker compose restart rabbitmq"
+
+        d, ts = rabbit_env("g13_diff", adopted, backup=rabbit_json(password=OLD_PW))
+        cli, out = rabbit_run(d, ts, adopted)
+        log = dlog()
+        lines = [l for l in log.splitlines() if "change_password" in l]
+        check("G13.1 %s: the broker gets the backup's password on stdin (before and after the convergence with Komodo)" % tag,
+              cli.last_rc == 0 and "Restore complete." in out and sets() == (2 if adopted else 1)
+              and rabbit_stdin().count(OLD_PW + "\n") == sets(), (cli.last_rc, out[-600:], sets()))
+        check("G13.2 %s: change_password runs as the rabbitmq user, with stdin, without -q or -s; every broker command does so" % tag,
+              bool(lines) and all(l == "DOCKER:exec -i -u rabbitmq %s rabbitmqctl change_password voipbin" % RABBIT for l in lines)
+              and all("-u rabbitmq" in l for l in log.splitlines() if "rabbitmq" in l and l.startswith("DOCKER:exec")),
+              lines)
+        check("G13.3 %s: no password in any argument or in the output" % tag,
+              SENTINEL not in log and SENTINEL not in out, (out[-600:],))
+        check("G13.4 %s: the password is set after .env is restored" % tag,
+              out.index("Restoring .env") < out.index("RabbitMQ password matches"), out[-600:])
+        check("G13.5 %s: the backup's view is read with the backup's env files" % tag,
+              any(l.startswith("CONFIGENV:backups/%s/config/.env" % ts) for l in denv().splitlines()), denv()[-600:])
+        if adopted:
+            check("G13.5b adopted: ... and with the backup's .env.komodo",
+                  "CONFIGENV:backups/%s/config/.env,backups/%s/config/.env.komodo:" % (ts, ts) in denv(), denv()[-600:])
+
+        d, ts = rabbit_env("g13_same", adopted)
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.6 %s: same password, broker up (compose-named container allowed to run): restored, exit 0" % tag,
+              cli.last_rc == 0 and "Restore complete." in out and sets() >= 1 and "was not checked" not in out, out[-600:])
+
+        d, ts = rabbit_env("g13_down_same", adopted, up=False)
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.7 %s: broker stopped, same password: restored (exit 0), said once that it was not checked, with the "
+              "command that starts only rabbitmq" % tag,
+              cli.last_rc == 0 and "Restore complete." in out and sets() == 0 and out.count("was not checked. If this backup") == 1
+              and "interrupted" in out and start in out, out[-800:])
+
+        d, ts = rabbit_env("g13_down_diff", adopted, up=False, backup=rabbit_json(password=OLD_PW))
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.8 %s: broker stopped, another password: refused before anything changes, exit 1, start command" % tag,
+              cli.last_rc == 1 and untouched(d, out) and "not running" in out and start in out and "stop --all" not in out, out[-600:])
+
+        d, ts = rabbit_env("g13_mute_diff", adopted, backup=rabbit_json(password=OLD_PW), rabbit_ready_rc="69")
+        cli, out = rabbit_run(d, ts, adopted, wait=10)
+        check("G13.9 %s: broker does not answer, another password: waited, refused, restart command" % tag,
+              cli.last_rc == 1 and untouched(d, out) and "does not answer" in out and restart in out
+              and dlog().count("check_running") > 2 and "Waiting for RabbitMQ" in out, out[-600:])
+
+        d, ts = rabbit_env("g13_mute_same", adopted, rabbit_ready_rc="69")
+        cli, out = rabbit_run(d, ts, adopted, wait=10)
+        check("G13.10 %s: broker does not answer, same password: restored, exit 0, notice, only one full wait" % tag,
+              cli.last_rc == 0 and "Restore complete." in out and sets() == 0 and "does not answer, so its password was not checked" in out
+              and restart in out and dlog().count("check_running") <= 6 + 2 + 1, (dlog().count("check_running"), out[-600:]))
+
+        for label, cfg in (("fails", dict(rabbit_list_rc="70")), ("is not JSON", dict(rabbit_users="boom\n"))):
+            d, ts = rabbit_env("g13_list", adopted, backup=rabbit_json(password=OLD_PW), **cfg)
+            cli, out = rabbit_run(d, ts, adopted)
+            check("G13.11 %s: list_users %s, another password: refused, not taken as a missing user" % (tag, label),
+                  cli.last_rc == 1 and untouched(d, out) and "cannot be read" in out and "add_user" not in out, out[-600:])
+
+        d, ts = rabbit_env("g13_nouser", adopted, backup=rabbit_json(user="old name", password=OLD_PW))
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.12 %s: the backup's user is not in the broker: refused before any change, with the commands (quoted)" % tag,
+              cli.last_rc == 1 and untouched(d, out) and "no user 'old name'" in out and "add_user 'old name'" in out
+              and "set_permissions -p / 'old name'" in out and "set_user_tags 'old name' administrator" in out
+              and "-u rabbitmq" in out, out[-800:])
+
+        for label, bad in (("empty", ""), ("leading blank", " x"), ("two lines", "a\nb"), ("missing", None)):
+            for up in (True, False):
+                d, ts = rabbit_env("g13_bad", adopted, up=up, backup=rabbit_json(password=bad))
+                cli, out = rabbit_run(d, ts, adopted)
+                check("G13.13 %s: backup password %s (broker up=%s): refused before any change" % (tag, label, up),
+                      cli.last_rc == 1 and untouched(d, out) and "is empty or cannot be read" in out, out[-600:])
+
+        d, ts = rabbit_env("g13_restored_bad", adopted, compose_json_restored=rabbit_json(password=""))
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.14 %s: the restored configuration has an empty password: never sent to the broker, not complete" % tag,
+              cli.last_rc == 1 and sets() == 0 and "was not changed" in out and "Restore is not complete" in out
+              and "Restore complete." not in out, out[-800:])
+
+        d, ts = rabbit_env("g13_fail", adopted, backup=rabbit_json(password=OLD_PW), rabbit_change_rc="70")
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.15 %s: change_password fails: not complete, exit 1, run again, restart command" % tag,
+              cli.last_rc == 1 and "exit 70" in out and "Restore is not complete" in out and restart in out
+              and "Restore complete." not in out, out[-800:])
+
+        d, ts = rabbit_env("g13_dies_diff", adopted, backup=rabbit_json(password=OLD_PW), rabbit_dies_after_list="1")
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.16 %s: the broker stops answering after the precheck, another password: not complete, exit 1" % tag,
+              cli.last_rc == 1 and sets() == 0 and "Restore is not complete" in out and "Restore complete." not in out, out[-800:])
+        d, ts = rabbit_env("g13_dies_same", adopted, rabbit_dies_after_list="1")
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.17 %s: the same with the same password: complete, exit 0, notice" % tag,
+              cli.last_rc == 0 and "Restore complete." in out and "was not checked" in out, out[-800:])
+
+        d, ts = rabbit_env("g13_noenv", adopted, up=False, config_env=False, backup=rabbit_json(password=OLD_PW))
+        cli, out = rabbit_run(d, ts, adopted)
+        if not adopted:
+            check("G13.18 a backup without config/.env keeps the live .env: restored with the broker stopped",
+                  cli.last_rc == 0 and "Restore complete." in out and env_text(d) == INTERNAL_ENV, out[-600:])
+
+        d, ts = rabbit_env("g13_none", adopted, up=False, services="db\nredis\n")
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.19 %s: no rabbitmq service: no broker command, said so, restored" % tag,
+              cli.last_rc == 0 and "no rabbitmq service" in out and "-u rabbitmq" not in dlog()
+              and "com.docker.compose.service=rabbitmq" not in dlog(), out[-600:])
+
+        d, ts = rabbit_env("g13_other", adopted, extra_ps="proj-api-manager-1\n")
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.20 %s: another service running: refused, rabbitmq not listed, the hint starts it too" % tag,
+              cli.last_rc == 1 and untouched(d, out) and "- proj-api-manager-1" in out and "- " + RABBIT not in out
+              and ("voipbin start rabbitmq" if adopted else "up -d db redis rabbitmq") in out, out[-600:])
+
+        d, ts = rabbit_env("g13_shell", adopted, backup=rabbit_json(password=OLD_PW))
+        os.environ["RABBITMQ_DEFAULT_PASS"] = SENTINEL + "-shell"
+        try:
+            cli, out = rabbit_run(d, ts, adopted)
+        finally:
+            del os.environ["RABBITMQ_DEFAULT_PASS"]
+        seen = [l for l in denv().splitlines() if l.startswith("CONFIGENV:") and not l.endswith(":unset")]
+        check("G13.21 %s: a RABBITMQ_DEFAULT_PASS of the calling shell is not used by any query" % tag,
+              cli.last_rc == 0 and len([l for l in denv().splitlines() if l.startswith("CONFIGENV:")]) >= 3 and seen == [], seen)
+
+        d, ts = rabbit_env("g13_nocompare", adopted, up=False, current=rabbit_json(password=""), backup=rabbit_json())
+        cli, out = rabbit_run(d, ts, adopted)
+        check("G13.29 %s: broker stopped and the current values cannot be read: cannot compare, so refused" % tag,
+              cli.last_rc == 1 and untouched(d, out) and "not running" in out, out[-600:])
+
+        d, ts = rabbit_env("g13_hang", adopted, backup=rabbit_json(password=OLD_PW), rabbit_hang="1")
+        saved, CLI.RABBIT_CMD_TIMEOUT = CLI.RABBIT_CMD_TIMEOUT, 1
+        try:
+            began = time.monotonic()
+            cli, out = rabbit_run(d, ts, adopted)
+        finally:
+            CLI.RABBIT_CMD_TIMEOUT = saved
+        check("G13.30 %s: a password change that never returns is cut off: not complete, exit 1" % tag,
+              cli.last_rc == 1 and "Restore is not complete" in out and time.monotonic() - began < 20, out[-600:])
+
+    d, ts = rabbit_env("g13_twice", True, backup=rabbit_json(password=OLD_PW), rabbit_change_fail_later="1")
+    cli, out = rabbit_run(d, ts, True)
+    check("G13.22 set once, then the second set after the convergence fails: not complete",
+          cli.last_rc == 1 and "Restore is not complete" in out and "Restore complete." not in out, out[-800:])
+    d, ts = rabbit_env("g13_twice_dead", True, backup=rabbit_json(password=OLD_PW), rabbit_dies_after_change="1")
+    cli, out = rabbit_run(d, ts, True)
+    check("G13.23 set once, then the broker stops answering: the first result stands, no 'not checked' notice",
+          cli.last_rc == 0 and "Restore complete." in out and sets() == 1 and "was not checked" not in out, out[-800:])
+    d, ts = rabbit_env("g13_twice_failed", True, rabbit_change_rc="70", rabbit_dies_after_change="1")
+    cli, out = rabbit_run(d, ts, True)
+    check("G13.23b the first set fails, then the broker stops answering: the failure stands",
+          cli.last_rc == 1 and "Restore is not complete" in out and "Restore complete." not in out, out[-800:])
+    d, ts = rabbit_env("g13_twice_dead_other", True, backup=rabbit_json(password=OLD_PW), rabbit_dies_after_change="1")
+    real = CLI.VoIPBinCLI._restore_komodo_converge
+
+    def converge_changes(self, project_dir):
+        write(os.path.join(TMP, "compose_json_restored"), rabbit_json(password=SENTINEL + "-third"))
+        return real(self, project_dir)
+
+    CLI.VoIPBinCLI._restore_komodo_converge = converge_changes
+    try:
+        cli, out = rabbit_run(d, ts, True)
+    finally:
+        CLI.VoIPBinCLI._restore_komodo_converge = real
+    check("G13.24 the convergence renders another password and the broker is gone: not complete",
+          cli.last_rc == 1 and "Restore is not complete" in out and "Restore complete." not in out, out[-800:])
+    d, ts = rabbit_env("g13_conv", True, backup=rabbit_json(password=OLD_PW), rabbit_change_rc="70")
+    cli, out = rabbit_run(d, ts, True, core_ok=False)
+    check("G13.25 the convergence and the password both fail: both said, 'same restore again' instead of 'voipbin start'",
+          cli.last_rc not in (0, None) and "RabbitMQ password is not set" in out
+          and "komodo setup, then the same restore again" in out and "then voipbin start" not in out, out[-800:])
+    d, ts = rabbit_env("g13_conv_ok", True, backup=rabbit_json(password=OLD_PW))
+    cli, out = rabbit_run(d, ts, True, core_ok=False)
+    check("G13.26 the convergence fails: the broker password was already set, the Komodo code is kept",
+          cli.last_rc == CLI.RC_KOMODO_UNAVAILABLE and sets() == 1 and "then voipbin start" in out, (cli.last_rc, out[-600:]))
+
+    d, ts = rabbit_env("g13_files", False)
+    b = os.path.join(d, "backups", ts)
+    write(os.path.join(d, "extra.env"), "A=1\n")
+    cli = new_cli()
+    for listed in ("./.env,extra.env", os.path.join(d, ".env") + ",extra.env,gone.env"):
+        os.environ["COMPOSE_ENV_FILES"] = listed
+        try:
+            with in_dir(d):
+                got = cli._restore_env_files(d, b, "none")
+        finally:
+            os.environ.pop("COMPOSE_ENV_FILES", None)
+        check("G13.27 COMPOSE_ENV_FILES=%s: .env is the backup's, other files are kept, missing ones dropped"
+              % listed.replace(d, "<dir>"), got == ["backups/%s/config/.env" % ts, "extra.env"], got)
+    d, ts = rabbit_env("g13_nokomodoenv", True)
+    os.remove(os.path.join(d, ".env.komodo"))
+    cli = new_cli()
+    with in_dir(d):
+        got = cli._restore_env_files(d, os.path.join(d, "backups", ts), "adopted")
+    check("G13.28 Komodo install without .env.komodo now: the backup's one is still part of the restored view",
+          got == ["backups/%s/config/.env" % ts, "backups/%s/config/.env.komodo" % ts], got)
+    docker_cfg()
+
+
+# ==============================================================================
+# G14 exit codes of backup and restore, through main
+# ==============================================================================
+def group_exit_codes():
+    print("G14 exit codes")
+    ok = dict(docker_ps="voipbin-db\nvoipbin-redis\n", docker_ps_stack="voipbin-db\nvoipbin-redis\n")
+
+    def proj(name, **cfg):
+        d = project(name, versions_lock=True)
+        docker_cfg(**dict(ok, **cfg))
+        return d
+
+    def run(label, argv, want, needle="", **kw):
+        with NoBridge():
+            rc, out = run_main(argv)
+        check("G14 %s: exit %d" % (label, want), rc == want and needle in out, (rc, out[-300:]))
+
+    proj("g14_b")
+    run("backup made", ["backup"], 0, "Backup complete")
+    proj("g14_bf", docker_fail="mysqldump")
+    run("backup, mysqldump fails", ["backup"], 1, "Backup FAILED")
+    d = proj("g14_bl")
+    write(os.path.join(d, ".voipbin-op.lock"), "restore pid=%d now\n" % os.getpid())
+    run("backup, another operation holds the lock", ["backup"], 1, "in progress")
+    d = proj("g14_bk")
+    write(os.path.join(d, ".env.komodo"), "A=1\n", 0o600)
+    run("backup, broken Komodo state", ["backup"], 1, "Backup FAILED")
+
+    ts = "20260101-000000"
+    d = proj("g14_r")
+    run("restore without arguments lists", ["restore"], 0, "Available backups")
+    run("restore with only a flag lists but fails", ["restore", "--force"], 1, "Available backups")
+    run("restore, bad timestamp", ["restore", "x", "--force"], 1, "Invalid backup timestamp")
+    run("restore, unknown backup", ["restore", ts, "--force"], 1, "Backup not found")
+    make_backup(d, False)
+    run("restore without --force", ["restore", ts], 1, "without --force")
+    run("restore completed", ["restore", ts, "--force"], 0, "Restore complete.")
+    d = proj("g14_lock")
+    make_backup(d, False)
+    write(os.path.join(d, ".voipbin-op.lock"), "backup pid=%d now\n" % os.getpid())
+    run("restore while a backup runs", ["restore", ts, "--force"], 1, "in progress")
+    d = proj("g14_guard")
+    make_backup(d, False)
+    fd = os.open(d, os.O_RDONLY)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    run("restore while another restore runs", ["restore", ts, "--force"], 1, "Another restore")
+    os.close(fd)
+    for label, cfg, needle in (
+            ("database not running", dict(docker_ps="voipbin-redis\n"), "Database is not running"),
+            ("services running", dict(docker_ps_stack="voipbin-db\nproj-api-1\n"), "services are running"),
+            ("MySQL import fails", dict(docker_fail="exec -i voipbin-db"), "MySQL import failed"),
+            ("a recording volume fails", dict(docker_fail="^run --rm -v"), "Restoring volume")):
+        d = proj("g14_f", **cfg)
+        b = os.path.join(d, "backups", make_backup(d, False))
+        write(os.path.join(b, CLI.VoIPBinCLI.RECORDING_VOLUMES[0][1]), "tar")
+        run("restore, " + label, ["restore", ts, "--force"], 1, needle)
+    for label, broke, needle in (("manifest missing", "manifest.json", "manifest.json missing"),
+                                 ("corrupt dump", "mysql.sql.gz", "corrupt")):
+        d = proj("g14_m")
+        b = os.path.join(d, "backups", make_backup(d, False))
+        if broke == "manifest.json":
+            os.remove(os.path.join(b, broke))
+        else:
+            write(os.path.join(b, broke), "not gzip")
+        run("restore, " + label, ["restore", ts, "--force"], 1, needle)
+    d = proj("g14_env")
+    make_backup(d, False)
+    real = CLI.shutil.copy2
+
+    def no_env(src, dst, *a, **kw):
+        if dst.endswith(os.sep + ".env"):
+            raise OSError("no")
+        return real(src, dst, *a, **kw)
+
+    CLI.shutil.copy2 = no_env
+    try:
+        run("restore, .env cannot be written", ["restore", ts, "--force"], 1, ".env restore failed")
+    finally:
+        CLI.shutil.copy2 = real
+    d = proj("g14_redis", redis_reply="NOAUTH Authentication required.\n")
+    make_backup(d, False)
+    run("restore, Redis flush fails: a warning, still complete", ["restore", ts, "--force"], 0, "FLUSHALL failed")
     docker_cfg()
 
 
@@ -1772,6 +2155,7 @@ def main():
         for group in (group_install, group_none_lifecycle, group_adopted_lifecycle, group_update_preexec,
                       group_update_resumed, group_verify, group_unpinned, group_komodo_command,
                       group_env_check, group_status, group_backup, group_restore, group_postgres,
+                      group_rabbitmq, group_exit_codes,
                       group_backup_broken_and_clean, group_hygiene):
             run_group(group)
     finally:

@@ -1959,6 +1959,9 @@ KOMODO_MONGO_ARCHIVE = "komodo-mongo.archive.gz"
 KOMODO_RESTORE_TMP = "/tmp/komodo-restore.archive.gz"
 KOMODO_DOCKER_TIMEOUT = 600
 KOMODO_CORE_WAIT = 60  # seconds to wait for core after a restore
+# restore: how long to wait for a running RabbitMQ to finish booting, and the limit of one command in it
+RABBIT_READY_WAIT = 120
+RABBIT_CMD_TIMEOUT = 60
 
 # PostgreSQL (rag-manager's knowledge bases) in backup and restore. The dump is restored
 # into PG_TMP_DB first and then renamed over the live database. The database and user
@@ -3136,8 +3139,8 @@ class VoIPBinCLI:
             "init": ("Generate configuration only (.env, certificates)", "init [init.sh options]\n  Runs scripts/init.sh with the given options (for example --yes, --mode external ...)\n  'install' runs this for you."),
             "clean": ("Remove containers, data or generated files", "clean [options] [--force]\n  clean --containers  Remove app containers (keeps db/redis/mq/dns)\n  clean --volumes     Remove docker volumes: MySQL, PostgreSQL and ClickHouse databases,\n                      call recordings, Redis and RabbitMQ data\n  clean --images      Remove docker images\n  clean --network     Teardown VoIP network interfaces\n  clean --dns         Remove DNS configuration\n  clean --purge       Remove generated files (.env, certs, configs, docker-compose.yml, versions.lock)\n  clean --all         All of the above (full reset)\n  --volumes/--images/--purge/--all list what will be removed and ask for 'yes';\n  --force skips the question (required when not run from a terminal)"),
             "update": ("Update the install", "update [subcommand] [--check] [--skip-backup]\n  update               Pull latest Docker images + restart services\n                       (pinned repo: pulls pinned digests only; real upgrades = 'update all')\n  update --check       Dry-run: show available image updates\n  update scripts       Update scripts/configs from GitHub (with backup)\n  update scripts --check  Dry-run: show what would change\n  update all           Full upgrade. Pinned repo: backup -> git pull -> compose pull\n                       -> migrate -> up -d -> verify (safe-ordered)\n  update all --skip-backup  Skip the automatic pre-upgrade backup (pinned repo)\n  update all --check   Dry-run: describe the upgrade plan, change nothing"),
-            "backup": ("Create a full data backup", "backup\n  Dumps MySQL (all databases) and PostgreSQL (knowledge bases; the postgres\n  service has to be running), archives recording volumes, and copies\n  .env/certs/versions.lock into backups/<timestamp>/config/ (chmod 700/600).\n  Runs while services are up (mysqldump --single-transaction).\n  Retention: last 7 backups are kept.\n  NOTE: backups contain your full .env secrets and knowledge base text in plaintext - copy them\n  off-host (rsync/rclone) for real disaster recovery."),
-            "restore": ("Restore data from a backup (DESTRUCTIVE)", "restore <timestamp> --force\n  restore              List available backups\n  restore <ts> --force Restore MySQL + PostgreSQL dumps + recordings + config from backups/<ts>/\n  DESTRUCTIVE: overwrites current DATA. Requires --force AND all services\n  stopped except db, redis and postgres (postgres must be running when the backup\n  holds a PostgreSQL dump). Flushes Redis after import.\n  (restore = DATA from backups/. rollback = image override history, unpinned repos only.)"),
+            "backup": ("Create a full data backup", "backup\n  Dumps MySQL (all databases) and PostgreSQL (knowledge bases; the postgres\n  service has to be running), archives recording volumes, and copies\n  .env/certs/versions.lock into backups/<timestamp>/config/ (chmod 700/600).\n  Runs while services are up (mysqldump --single-transaction).\n  Retention: last 7 backups are kept.\n  Exit code 0 only when the backup was made, 1 otherwise.\n  NOTE: backups contain your full .env secrets and knowledge base text in plaintext - copy them\n  off-host (rsync/rclone) for real disaster recovery."),
+            "restore": ("Restore data from a backup (DESTRUCTIVE)", "restore <timestamp> --force\n  restore              List available backups\n  restore <ts> --force Restore MySQL + PostgreSQL dumps + recordings + config from backups/<ts>/\n  DESTRUCTIVE: overwrites current DATA. Requires --force AND all services\n  stopped except db, redis, postgres and rabbitmq (postgres must be running when the\n  backup holds a PostgreSQL dump). Sets the PostgreSQL and RabbitMQ passwords to those\n  of the restored configuration; a backup of another install needs rabbitmq running.\n  Flushes Redis after import. Exit code 0 only for the list and a completed restore.\n  (restore = DATA from backups/. rollback = image override history, unpinned repos only.)"),
             "rollback": ("Rollback to previous version", "rollback [N]\n  rollback             Interactive version selection\n  rollback N           Restore version by number (e.g., rollback 2)\n  rollback --list      Show available versions\n  NOTE: rollback replays docker-compose.override.yml IMAGE snapshots and only\n  applies to UNPINNED repos (refused when versions.lock exists).\n  For DATA restore use 'restore <ts>' instead."),
             "version": ("Show pinned image versions", "version [--json]\n  version              Show version table\n  version --json       Output as JSON for scripting"),
             "exit": ("Exit CLI", "exit"),
@@ -7999,23 +8002,35 @@ Type 'registrar <subcommand> help' for more details.
 
     # ---- PostgreSQL helpers (backup / restore) ----
 
-    def _compose_query(self, project_dir, argv):
+    def _compose_query(self, project_dir, argv, env_files=None, drop=()):
         """Run a read-only compose query in the install directory. stdout, or None
-        when it failed. The output of `config` holds every secret: never print it."""
+        when it failed. The output of `config` holds every secret: never print it.
+        env_files replaces the env files compose reads; drop names shell variables
+        the query must not see."""
         compose_env_apply(project_dir)
+        env = {k: v for k, v in os.environ.items() if k not in drop}
+        if env_files is not None:
+            env.pop("COMPOSE_ENV_FILES", None)
+            if env_files:
+                env["COMPOSE_ENV_FILES"] = ",".join(env_files)
         try:
             r = subprocess.run(argv, cwd=project_dir, capture_output=True, text=True,
-                               errors="replace", timeout=120)
+                               errors="replace", timeout=120, env=env)
         except (OSError, subprocess.TimeoutExpired):
             return None
         return r.stdout if r.returncode == 0 else None
 
-    def _postgres_service(self, project_dir):
-        """True/False: the compose file has a postgres service; None: cannot tell."""
+    def _compose_services(self, project_dir):
+        """The service names of the compose file, or None when they cannot be read."""
         out = self._compose_query(project_dir, ["docker", "compose", "config", "--services"])
         if out is None:
             return None
-        return "postgres" in (line.strip() for line in out.splitlines())
+        return {line.strip() for line in out.splitlines()}
+
+    def _postgres_service(self, project_dir):
+        """True/False: the compose file has a postgres service; None: cannot tell."""
+        services = self._compose_services(project_dir)
+        return None if services is None else "postgres" in services
 
     def _postgres_password(self, project_dir):
         """POSTGRES_PASSWORD as compose hands it to the postgres service, or None."""
@@ -8113,10 +8128,7 @@ Type 'registrar <subcommand> help' for more details.
     def _restore_pg_password(self, project_dir, service, running):
         """Set the database password to the one in the restored configuration.
         True: set, False: setting it failed, None: not attempted."""
-        if service is False:
-            return None
-        if service is None:
-            print(f"  {yellow('!')} Could not read the service list, so the PostgreSQL password was not checked.")
+        if not service:
             return None
         if not running:
             print(f"  {yellow('!')} PostgreSQL is not running, so its password was not set from the restored")
@@ -8133,6 +8145,159 @@ Type 'registrar <subcommand> help' for more details.
             return False
         print(f"  {green('✓')} PostgreSQL password matches the restored configuration")
         return True
+
+    # ---- RabbitMQ helpers (restore) ----
+    #
+    # The broker keeps the password of the first start of its volume, so a restore
+    # has to set the one of the restored configuration. The values are read the way
+    # compose resolves them, go to rabbitmqctl on stdin and are never printed.
+
+    def _restore_env_files(self, project_dir, backup_dir, km):
+        """The env files compose will read once .env (and .env.komodo) are restored."""
+        compose_env_apply(project_dir)
+        listed = [f for f in os.environ.get("COMPOSE_ENV_FILES", "").split(",") if f] or [".env"]
+        replaced = [".env"]
+        if km == "adopted":
+            replaced.append(komodo_lib.ENV_COPY)
+            if komodo_lib.ENV_COPY not in listed:  # it is missing now; the restore brings it back
+                listed.append(komodo_lib.ENV_COPY)
+        files = []
+        for name in listed:
+            path = os.path.normpath(os.path.join(project_dir, name))
+            for target in replaced:
+                backed = os.path.join(backup_dir, "config", target)
+                if path == os.path.normpath(os.path.join(project_dir, target)) and os.path.isfile(backed):
+                    path = backed
+            if os.path.isfile(path):
+                files.append(os.path.relpath(path, project_dir))
+        return files
+
+    def _rabbit_config(self, project_dir, env_files=None):
+        """(user, password) as compose hands them to the rabbitmq service, or None."""
+        keys = ("RABBITMQ_DEFAULT_USER", "RABBITMQ_DEFAULT_PASS")
+        # start.sh sources .env, so there .env wins over a variable of the calling shell
+        out = self._compose_query(project_dir, ["docker", "compose", "config", "--format", "json"],
+                                  env_files=env_files, drop=keys)
+        try:
+            environment = json.loads(out)["services"]["rabbitmq"]["environment"]
+            values = tuple(environment[k].replace("$$", "$") for k in keys)  # `config` escapes a literal $
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return None
+        # rabbitmqctl reads one line and trims it, and an empty line sets an empty password
+        if any(not v or v != v.strip() or "\n" in v or "\r" in v for v in values):
+            return None
+        return values
+
+    def _rabbit_container(self, project):
+        """The running rabbitmq container of the compose project (it has no fixed name)."""
+        if not project:
+            return None
+        out = run_cmd(
+            "docker ps --format '{{.Names}}' "
+            f"--filter label=com.docker.compose.project={shlex.quote(project)} "
+            "--filter label=com.docker.compose.service=rabbitmq 2>/dev/null"
+        ) or ""
+        names = [n.strip() for n in out.split("\n") if n.strip()]
+        return names[0] if names else None
+
+    def _rabbit_exec(self, container, argv, stdin=None):
+        """Run a command in the broker's container as its own user: run as root while the
+        volume is being initialized, rabbitmqctl kills the broker."""
+        cmd = ["docker", "exec"] + (["-i"] if stdin is not None else []) + ["-u", "rabbitmq", container] + argv
+        try:
+            return subprocess.run(cmd, input=stdin, capture_output=True, text=True, errors="replace",
+                                  timeout=RABBIT_CMD_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return subprocess.CompletedProcess(cmd, 124, "", type(e).__name__)
+
+    def _rabbit_ready(self, container):
+        """Wait for the broker to finish booting. After one wait that ran out, ask only once."""
+        deadline = time.monotonic() + (0 if self._rabbit_waited_out else RABBIT_READY_WAIT)
+        waiting = False
+        while self._rabbit_exec(container, ["rabbitmq-diagnostics", "-q", "check_running"]).returncode != 0:
+            if time.monotonic() >= deadline:
+                self._rabbit_waited_out = True
+                return False
+            if not waiting:
+                print("  Waiting for RabbitMQ to be ready...")
+                waiting = True
+            time.sleep(2)
+        return True
+
+    def _rabbit_users(self, container):
+        """The user names the broker knows, or None when they cannot be read."""
+        r = self._rabbit_exec(container, ["rabbitmqctl", "-q", "list_users", "--formatter", "json"])
+        if r.returncode != 0:
+            return None
+        try:
+            return {entry["user"] for entry in json.loads(r.stdout)}
+        except (TypeError, ValueError, KeyError):
+            return None
+
+    def _rabbit_precheck(self, project_dir, backup_dir, km, container, start_cmd, restart_cmd):
+        """Before anything is changed: can the broker be given the backup's password, or is
+        it already the current one? True: refuse (the reason has been said)."""
+        backup = self._rabbit_config(project_dir, self._restore_env_files(project_dir, backup_dir, km))
+        if backup is None:
+            print(f"{red('✗')} RABBITMQ_DEFAULT_USER or RABBITMQ_DEFAULT_PASS of the configuration after this restore")
+            print("  is empty or cannot be read. Check the environment list of rabbitmq in docker-compose.yml and")
+            print("  the values in .env (on a Komodo install, the Komodo Variables).")
+            print("  Nothing was changed.")
+            return True
+        self._rabbit_known = self._rabbit_config(project_dir)  # what the broker has now
+        why = None
+        if container is None:
+            why = "RabbitMQ is not running (no rabbitmq container in the database's compose project)"
+        elif not self._rabbit_ready(container):
+            why = "RabbitMQ does not answer"
+        else:
+            users = self._rabbit_users(container)
+            if users is None:
+                why = "The user list of RabbitMQ cannot be read"
+            elif backup[0] not in users:
+                user, name = shlex.quote(backup[0]), shlex.quote(container)
+                ctl = f"docker exec -it -u rabbitmq {name} rabbitmqctl"
+                print(f"{red('✗')} RabbitMQ has no user {user}, which the configuration of this backup logs in with.")
+                print("  Nothing was changed. Create the user (add_user asks for a password, which the restore")
+                print("  replaces), then run the same restore again:")
+                print(f"    {ctl} add_user {user}")
+                print(f"    {ctl} set_permissions -p / {user} '.*' '.*' '.*'")
+                print(f"    {ctl} set_user_tags {user} administrator")
+                return True
+        if why and backup != self._rabbit_known:
+            print(f"{red('✗')} {why}, and the RabbitMQ user or password of this backup is not")
+            print("  the current one, so it has to be set. Nothing was changed. Bring RabbitMQ up, then run")
+            print(f"  the same restore again:  {start_cmd if container is None else restart_cmd}")
+            return True
+        return False
+
+    def _rabbit_align(self, project_dir, container, start_cmd, restart_cmd):
+        """Set the broker's password to the one of the restored configuration.
+        True: set, False: not set although needed, None: unchanged configuration, not checked."""
+        target = self._rabbit_config(project_dir)
+        if target is None:
+            print(f"  {red('✗')} RABBITMQ_DEFAULT_USER or RABBITMQ_DEFAULT_PASS is empty or cannot be read from the")
+            print("    restored configuration; the RabbitMQ password was not changed.")
+            return False
+        if container is not None and self._rabbit_ready(container):
+            user, password = target
+            r = self._rabbit_exec(container, ["rabbitmqctl", "change_password", user], stdin=password + "\n")
+            if r.returncode != 0:
+                print(f"  {red('✗')} Setting the RabbitMQ password failed (rabbitmqctl exit {r.returncode}).")
+                return False
+            self._rabbit_known, self._rabbit_done = target, True
+            print(f"  {green('✓')} RabbitMQ password matches the restored configuration")
+            return True
+        why = "is not running" if container is None else "does not answer"
+        if target != self._rabbit_known:
+            print(f"  {red('✗')} RabbitMQ {why}, so its password could not be set.")
+            return False
+        if not self._rabbit_done and not self._rabbit_noticed:
+            self._rabbit_noticed = True
+            print(f"  {yellow('!')} RabbitMQ {why}, so its password was not checked. If this backup is from")
+            print("    another install, or an earlier restore was interrupted, bring it up and run the same")
+            print(f"    restore again:  {start_cmd if container is None else restart_cmd}")
+        return None
 
     def _restore_guard(self, project_dir):
         """One restore at a time. The lock is on the install directory and the kernel
@@ -8158,6 +8323,7 @@ Type 'registrar <subcommand> help' for more details.
 
     def cmd_backup(self, args):
         """Create a full data backup (MySQL + PostgreSQL + recordings + config)"""
+        self.last_rc = 1  # 0 only when a backup was made
         project_dir = self.config.get("project_dir", ".")
         self._compose_env()
         lock = self._acquire_op_lock(project_dir, "backup")
@@ -8168,6 +8334,7 @@ Type 'registrar <subcommand> help' for more details.
         finally:
             self._release_op_lock(lock)
         if ts:
+            self.last_rc = 0
             print(f"\n{bold(green('Backup complete:'))} backups/{ts}/")
             print(f"  {yellow('Reminder:')} this backup contains your full .env secrets and the knowledge base text")
             print("  in plaintext, and a backup on the same disk dies with the disk. Copy it off-host, e.g.:")
@@ -8386,9 +8553,11 @@ Type 'registrar <subcommand> help' for more details.
 
     def cmd_restore(self, args):
         """Restore data from a backup (DESTRUCTIVE)"""
+        # 0 only for the plain listing and for a restore that ran to the end, so
+        # that a path that stops early cannot look like a success
+        self.last_rc = 1
         project_dir = self.config.get("project_dir", ".")
         self._compose_env()
-        self.last_rc = 0  # only the Komodo paths set it
         backups_base = os.path.join(project_dir, self.DATA_BACKUP_DIR)
 
         available = []
@@ -8411,6 +8580,8 @@ Type 'registrar <subcommand> help' for more details.
             print(f"\nUsage: restore <timestamp> --force")
             print(f"{yellow('DESTRUCTIVE:')} overwrites current MySQL data and recordings, and the knowledge bases")
             print("  when the backup holds them.")
+            if not args:
+                self.last_rc = 0
             return
 
         ts = positional[0]
@@ -8437,16 +8608,14 @@ Type 'registrar <subcommand> help' for more details.
         km = self._komodo_mode(project_dir)
         guard = self._restore_guard(project_dir)
         if guard is None:
-            if km != "none":
-                self.last_rc = 1
             return
+        self._rabbit_known = None  # (user, password) the broker is believed to have
+        self._rabbit_done = self._rabbit_noticed = self._rabbit_waited_out = False
         self._pg_tmp = False  # True while the temporary database may exist
         lock = None
         try:
             lock = self._acquire_op_lock(project_dir, "restore")
             if not lock:
-                if km != "none":
-                    self.last_rc = 1
                 return
             self._restore_run(project_dir, ts, backup_dir)
         finally:
@@ -8464,7 +8633,6 @@ Type 'registrar <subcommand> help' for more details.
         backup_has_komodo = os.path.exists(os.path.join(backup_dir, KOMODO_MONGO_ARCHIVE))
         if km == "broken":
             print(f"\n{red('Refusing to restore:')} {komodo_lib.BROKEN_HINT}")
-            self.last_rc = 1
             return
         if (km == "adopted") != backup_has_komodo:
             if km == "adopted":
@@ -8474,7 +8642,6 @@ Type 'registrar <subcommand> help' for more details.
                 print(f"\n{red('Refusing to restore:')} backups/{ts}/ holds Komodo data, but this install does not run under Komodo.")
                 print("  Restore it on an install that was set up with Komodo.")
             print("  Nothing was changed.")
-            self.last_rc = 1
             return
         if km == "adopted":
             missing = [rel for rel in (os.path.join("config", komodo_lib.ENV_COPY), os.path.join("config", "komodo", "cli-key"))
@@ -8482,15 +8649,27 @@ Type 'registrar <subcommand> help' for more details.
             if missing:
                 print(f"\n{red('Refusing to restore:')} backups/{ts}/ is incomplete ({', '.join(missing)} missing).")
                 print("  Nothing was changed.")
-                self.last_rc = 1
                 return
         has_pg = os.path.isfile(os.path.join(backup_dir, POSTGRES_DUMP))
-        service = self._postgres_service(project_dir)
+        services = self._compose_services(project_dir)
+        if services is None:
+            print(f"\n{red('Refusing to restore:')} could not read the service list (docker compose config --services).")
+            print("  Nothing was changed. Fix .env (on a Komodo install .env.komodo is written from the Komodo")
+            print("  Variables) or docker-compose.yml and run the same restore again. Only when this backup was")
+            print(f"  made on this install: keep a copy of the current .env, then copy backups/{ts}/config/.env over it.")
+            return
+        service = "postgres" in services
+        rabbit = "rabbitmq" in services
+        rabbit_start = "docker compose up -d rabbitmq" if km == "none" else "voipbin start rabbitmq"
+        rabbit_restart = "docker compose restart rabbitmq" if km == "none" else "voipbin restart rabbitmq"
         up_db = "docker compose up -d db redis" if km == "none" else "voipbin start db && voipbin start redis"
         if has_pg or service:
             up_db += " postgres" if km == "none" else " && voipbin start postgres"
+        if rabbit:
+            up_db += " rabbitmq" if km == "none" else " && voipbin start rabbitmq"
+        data_services = "db, redis, postgres and rabbitmq" if rabbit else "db, redis and postgres"
 
-        # Guard: all services must be stopped except db, redis and postgres.
+        # Guard: all services must be stopped except db, redis, postgres and rabbitmq.
         # Scope: the compose PROJECT the target db container belongs to
         # (via the com.docker.compose.project label). This is checked against
         # ACTUAL RUNNING CONTAINERS, so a COMPOSE_PROJECT_NAME mismatch cannot
@@ -8503,8 +8682,6 @@ Type 'registrar <subcommand> help' for more details.
         if db_container not in running_names:
             print(f"\n{red('Database is not running.')} Restore needs these up:")
             print(f"  {up_db}")
-            if km != "none":
-                self.last_rc = 1
             return
         project = run_cmd(
             f"docker inspect {shlex.quote(db_container)} "
@@ -8522,17 +8699,16 @@ Type 'registrar <subcommand> help' for more details.
             # running voipbin-* container other than db/redis (conservative).
             stack_names = [n for n in running_names if "voipbin" in n]
         pg_container = self._pg_container()
-        allowed_names = {db_container, redis_container, pg_container}
+        rabbit_container = self._rabbit_container(project) if rabbit else None
+        allowed_names = {db_container, redis_container, pg_container, rabbit_container}
         extra = sorted(n for n in stack_names if n not in allowed_names)
         if extra:
             print(f"\n{red('Refusing to restore while services are running.')}")
-            print("  Restore requires ALL services stopped except db, redis and postgres. Still running")
+            print(f"  Restore requires ALL services stopped except {data_services}. Still running")
             print(f"  in the target stack ({project or 'unlabeled'}):")
             for s in extra:
                 print(f"    - {s}")
             print(f"\n  Stop them first:  voipbin stop --all && {up_db}")
-            if km != "none":
-                self.last_rc = 1
             return
 
         # Backup integrity gate: a partial backup (interrupted mid-write)
@@ -8541,8 +8717,6 @@ Type 'registrar <subcommand> help' for more details.
         if not os.path.exists(manifest_path):
             print(f"{red('✗')} manifest.json missing in backups/{ts}/ - backup is incomplete")
             print("  (probably interrupted). Refusing to restore from a partial backup.")
-            if km != "none":
-                self.last_rc = 1
             return
         if not has_pg:
             # a backup that lists the dump but lost the file must not pass as an old one
@@ -8555,28 +8729,21 @@ Type 'registrar <subcommand> help' for more details.
                 why = (f"{POSTGRES_DUMP} is listed in manifest.json but missing" if listed
                        else "manifest.json cannot be read")
                 print(f"{red('✗')} {why} in backups/{ts}/ - aborting. Nothing was changed.")
-                if km != "none":
-                    self.last_rc = 1
                 return
         rc = subprocess.call(["gunzip", "-t", os.path.join(backup_dir, "mysql.sql.gz")]) \
             if os.path.exists(os.path.join(backup_dir, "mysql.sql.gz")) else 1
         if rc != 0:
             print(f"{red('✗')} mysql.sql.gz missing or corrupt in backups/{ts}/ - aborting.")
-            if km != "none":
-                self.last_rc = 1
             return
         if km == "adopted":
             problem = self._restore_komodo_precheck(backup_dir)
             if problem:
                 print(f"{red('✗')} {problem} - aborting. Nothing was changed.")
-                self.last_rc = 1
                 return
         pg_running = pg_container in stack_names
         if has_pg:
             problem = None
-            if service is None:
-                problem = "Could not read the service list (docker compose config --services)."
-            elif not service:
+            if not service:
                 problem = ("This backup holds knowledge bases, but docker-compose.yml has no postgres service. "
                            "Copy it from docker-compose.yml.dist first.")
             elif not pg_running or self._pg_psql("SELECT 1;\n").returncode != 0:
@@ -8585,9 +8752,11 @@ Type 'registrar <subcommand> help' for more details.
             if problem:
                 print(f"{red('✗')} {problem}")
                 print("  Nothing was changed.")
-                if km != "none":
-                    self.last_rc = 1
                 return
+
+        if rabbit and self._rabbit_precheck(project_dir, backup_dir, km, rabbit_container,
+                                            rabbit_start, rabbit_restart):
+            return
 
         print(f"\n{bold('Restoring from')} backups/{ts}/")
         print("=" * 50)
@@ -8602,15 +8771,12 @@ Type 'registrar <subcommand> help' for more details.
                 for line in errors:
                     print(f"    {line}")
                 print(f"  Run 'restore {ts} --force' again after fixing the problem.")
-                if km != "none":
-                    self.last_rc = 1
                 return
 
         # 0. Komodo state first (adopted installs): when it fails, MySQL is not
         # touched, so no database password gets out of step with Komodo.
         if km == "adopted":
             if not self._restore_komodo_state(project_dir, backup_dir):
-                self.last_rc = 1
                 return
 
         # 1. MySQL import
@@ -8671,7 +8837,7 @@ Type 'registrar <subcommand> help' for more details.
                 return
             self._pg_tmp = False
             print(f"  {green('✓')} PostgreSQL (knowledge bases) restored")
-        elif service is not False:
+        elif service:
             print(f"\n{yellow('!')} No PostgreSQL dump in this backup - the knowledge bases stay as they are now.")
 
         # 3. Flush Redis AFTER the import: bin-* services read cache-first with
@@ -8721,6 +8887,8 @@ Type 'registrar <subcommand> help' for more details.
             except Exception as e:
                 print(f"  {red('✗')} .env restore failed: {e}")
                 print(f"  Copy it manually: cp backups/{ts}/config/.env .env")
+                if rabbit or service:
+                    print(f"  Then run 'restore {ts} --force' again, which also sets the data service passwords.")
                 if km == "adopted":
                     self._restore_komodo_partial()
                 return
@@ -8733,26 +8901,43 @@ Type 'registrar <subcommand> help' for more details.
         # 5. The database role keeps the password its volume was created with: align it
         # with the restored configuration before anything is started.
         pg_password = self._restore_pg_password(project_dir, service, pg_running)
+        # 5a. So does the broker.
+        rabbit_password = None
+        if rabbit:
+            rabbit_password = self._rabbit_align(project_dir, rabbit_container, rabbit_start, rabbit_restart)
+        else:
+            print(f"  {yellow('!')} docker-compose.yml has no rabbitmq service, so no broker password was set.")
 
         if km == "adopted":
             rc = self._restore_komodo_converge(project_dir)
             if rc and pg_password is False:
                 print(f"{yellow('!')} The PostgreSQL password is not set: run the same restore again.")
+            if rc and rabbit_password is False:
+                print(f"{yellow('!')} The RabbitMQ password is not set: run the same restore again.")
             if rc:
                 print(f"\n{yellow('!')} The data is restored, but Komodo could not be brought in line with this host (exit {rc}).")
-                print("  Run: sudo ./voipbin komodo setup, then voipbin start")
+                if pg_password is False or rabbit_password is False:
+                    print("  Run: sudo ./voipbin komodo setup, then the same restore again")
+                else:
+                    print("  Run: sudo ./voipbin komodo setup, then voipbin start")
                 self.last_rc = rc
                 return
             # converge renders .env.komodo again from the Variables: align once more
             if service and pg_running:
                 again = self._restore_pg_password(project_dir, service, pg_running)
                 pg_password = pg_password if again is None else again
+            if rabbit:
+                again = self._rabbit_align(project_dir, rabbit_container, rabbit_start, rabbit_restart)
+                rabbit_password = rabbit_password if again is None else again
 
         if pg_password is False:
             print(f"\n{red('Restore is not complete:')} the PostgreSQL password could not be set, so rag-manager")
             print(f"  cannot log in. Run 'restore {ts} --force' again.")
-            if km != "none":
-                self.last_rc = 1
+        if rabbit_password is False:
+            print(f"\n{red('Restore is not complete:')} the RabbitMQ password could not be set, so the services")
+            print(f"  cannot log in. Bring RabbitMQ up ({rabbit_start if rabbit_container is None else rabbit_restart})")
+            print(f"  and run 'restore {ts} --force' again.")
+        if pg_password is False or rabbit_password is False:
             return
 
         print(f"\n{bold(green('Restore complete.'))} Next steps:")
@@ -8761,11 +8946,11 @@ Type 'registrar <subcommand> help' for more details.
         else:
             print("  1. voipbin start")
         print("  2. voipbin status         (verify all services are healthy)")
+        self.last_rc = 0
 
     def _restore_komodo_partial(self):
         """The Komodo state is already back at the backup, a later step failed:
         the install must not be started before the same restore is run again."""
-        self.last_rc = 1
         print(f"  {yellow('!')} The Komodo state was already restored from this backup. Run the same restore")
         print("    again before 'voipbin start'; starting now mixes new Komodo values with the old data.")
 
@@ -10065,7 +10250,7 @@ def render_help():
   logs <service>    View logs (-f to follow)
   update [options]  Update (scripts, all, keys, --check) - 'update all' = full pinned upgrade
   backup            Full data backup (MySQL, PostgreSQL, recordings, config) to backups/<ts>/
-  restore <ts>      Restore DATA incl. knowledge bases (DESTRUCTIVE, needs --force + stopped services)
+  restore <ts>      Restore DATA incl. knowledge bases (DESTRUCTIVE, needs --force + app services stopped)
 
 {blue('Advanced:')}
   dns               DNS setup for SIP domains
@@ -10177,7 +10362,8 @@ def _main():
             # Exit codes are part of the machine contract for scripted
             # callers: doctor (0/1), update (0, 11 ... 64), and init, start,
             # clean, install (0 ok, 1 user/validation error, 2 environment
-            # error; init/start pass their script's code through). Only this
+            # error; init/start pass their script's code through), backup (0, 1)
+            # and restore (0, 1, or the Komodo code). Only this
             # non-interactive path exits with them; the REPL path returns to
             # the prompt instead.
             rc = 0
@@ -10185,7 +10371,7 @@ def _main():
                 rc = cli.last_doctor_rc
             elif cmd == "update":
                 rc = cli.last_update_rc
-            elif cmd in ("init", "start", "clean", "install", "stop", "restart", "komodo", "restore", "prepare-customer"):
+            elif cmd in ("init", "start", "clean", "install", "stop", "restart", "komodo", "backup", "restore", "prepare-customer"):
                 rc = cli.last_rc
             elif cmd == "env":
                 rc = cli.last_env_rc

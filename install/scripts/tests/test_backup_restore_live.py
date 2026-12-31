@@ -10,15 +10,20 @@ T8: mutate DB (drop the marker) -> restore -> marker row is back, redis flushed
 T9: the same backup restores PostgreSQL: rows are back, a table the backup does not have is
     gone, the role password matches the restored .env; a truncated dump, a backup without a
     dump and leftovers of an interrupted restore
+T10: the same backup on "another install" (the data volumes are removed and created again with
+    other passwords): RabbitMQ gets the backup's password, a stopped broker is refused or, with
+    an unchanged configuration, reported; the broker is probed during its first start
 
 Needs db, redis, rabbitmq and postgres of the project voipbin-test running on a disposable
-volume (the knowledge base database is replaced), and recording volumes of that project.
+volume (the knowledge base database is replaced, T10 removes and recreates the volumes), and
+recording volumes of that project.
 """
-import contextlib, importlib.util, io, os, sys, subprocess, json, glob
+import contextlib, importlib.util, io, os, sys, subprocess, json, glob, time, secrets
 
 WORKTREE = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
 CLI = os.path.join(WORKTREE, "scripts", "voipbin-cli.py")
 DB = "voipbin-test-db-1"
+MQ = "voipbin-test-rabbitmq-1"
 REDIS = "voipbin-test-redis-1"
 PG = "voipbin-test-postgres-1"
 
@@ -89,13 +94,47 @@ def env_password(value=None):
     open(path, "w").write("\n".join(lines) + "\n")
 
 def restore(ts):
+    """rabbitmq stays as it is (running, unless a check stopped it); the exit code is cli.last_rc."""
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        subprocess.run(["docker", "stop", "voipbin-test-rabbitmq-1"], capture_output=True)
         cli.cmd_restore([ts, "--force"])
-        subprocess.run(["docker", "start", "voipbin-test-rabbitmq-1"], capture_output=True)
     print(buf.getvalue())
     return buf.getvalue()
+
+def compose(*argv):
+    return subprocess.run(["docker", "compose", "-p", "voipbin-test", *argv], cwd=WORKTREE,
+                          capture_output=True, text=True)
+
+def env_set(**values):
+    path = os.path.join(WORKTREE, ".env")
+    lines = open(path).read().splitlines()
+    for key, value in values.items():
+        prefix = key + chr(61)
+        lines = [x for x in lines if not x.startswith(prefix)] + [prefix + value]
+    open(path, "w").write("\n".join(lines) + "\n")
+
+def env_get(key):
+    prefix = key + chr(61)
+    return [x.split(chr(61), 1)[1] for x in open(os.path.join(WORKTREE, ".env")).read().splitlines()
+            if x.startswith(prefix)][-1].strip("'")
+
+def mq(argv, stdin=None, check_ok=False):
+    r = subprocess.run(["docker", "exec"] + (["-i"] if stdin is not None else []) + ["-u", "rabbitmq", MQ] + argv,
+                       input=stdin, capture_output=True, text=True, timeout=120)
+    if check_ok:
+        assert r.returncode == 0, (argv, r.returncode, r.stderr[-300:])
+    return r.returncode
+
+def mq_wait():
+    for _ in range(90):
+        if mq(["rabbitmq-diagnostics", "-q", "check_running"]) == 0:
+            return True
+        time.sleep(2)
+    return False
+
+def mq_login(password):
+    # no -q: rabbitmqctl then does not read the password from stdin
+    return mq(["rabbitmqctl", "authenticate_user", "voipbin"], stdin=password + "\n") == 0
 
 def databases():
     return psql("select string_agg(datname, ',' order by datname) from pg_database where not datistemplate", "template1")
@@ -156,23 +195,35 @@ check("T9 postgres.dump is in the backup (600) and in the manifest",
 # --- mutate: simulate post-backup damage ---
 psql("update kb set body = 'DAMAGED' where id <= 10; delete from kb where id > 400; create table later(id int);")
 # as if this were another install: a volume initialized with another password
-NEW_PW = "other-install-password"
+NEW_PW = secrets.token_hex(12)
 psql("alter role voipbin password '%s'" % NEW_PW)
 env_password(NEW_PW)
 mysql("UPDATE bin_manager.t7_marker SET note='DAMAGED' WHERE id=1;")
 assert mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;") == "DAMAGED"
 
-# --- T8a: the stopped-services guard FIRES while rabbitmq is still up ---
-pre = mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;")
-cli.cmd_restore([ts, "--force"])  # rabbitmq running -> guard must refuse
-post = mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;")
-check("T8a guard refuses restore while rabbitmq is running (no import happened)",
-      pre == post == "DAMAGED", f"pre={pre} post={post}")
+# as if this were another install: the broker has another password too
+check("T10 precondition: the broker answers", mq_wait())
+MQ_ORIGINAL = env_get("RABBITMQ_DEFAULT_PASS")
+DRIFTED = "drifted-" + secrets.token_hex(8)
+mq(["rabbitmqctl", "change_password", "voipbin"], stdin=DRIFTED + "\n", check_ok=True)
+env_set(RABBITMQ_DEFAULT_PASS=DRIFTED)
 
-# --- T8 restore (needs --force; stop rabbitmq so only db/redis remain) ---
-subprocess.run(["docker", "stop", "voipbin-test-rabbitmq-1"], capture_output=True)
-cli.cmd_restore([ts, "--force"])
-subprocess.run(["docker", "start", "voipbin-test-rabbitmq-1"], capture_output=True)
+# --- T8a: the stopped-services guard FIRES for another container of the stack, not for rabbitmq ---
+subprocess.run(["docker", "run", "-d", "--name", "voipbin-test-other-1", "--label",
+                "com.docker.compose.project=voipbin-test", "alpine:3", "sleep", "600"], capture_output=True, check=True)
+pre = mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;")
+out = restore(ts)
+post = mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;")
+check("T8a guard refuses restore while another service runs (no import happened), rabbitmq is not listed, exit 1",
+      pre == post == "DAMAGED" and "- voipbin-test-other-1" in out and "- " + MQ not in out and cli.last_rc == 1,
+      f"pre={pre} post={post} rc={cli.last_rc}")
+subprocess.run(["docker", "rm", "-f", "voipbin-test-other-1"], capture_output=True)
+
+# --- T8 restore (needs --force; rabbitmq keeps running) ---
+out = restore(ts)
+check("T8 restore completes with rabbitmq running, exit 0", "Restore complete." in out and cli.last_rc == 0, cli.last_rc)
+check("T8 the broker has the restored password again",
+      mq_login(MQ_ORIGINAL) and not mq_login(DRIFTED))
 note = mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;")
 check("T8 marker row restored to pre-backup state", note == "pre-backup-state", note)
 stale = subprocess.run(["docker", "exec", REDIS, "redis-cli", "GET", "t8stale"],
@@ -193,8 +244,8 @@ open(pgd, "wb").write(whole[:len(whole) * 6 // 10])
 psql("update kb set body = 'LIVE' where id = 1")
 mysql("UPDATE bin_manager.t7_marker SET note='LIVE' WHERE id=1;")
 out = restore(ts)
-check("T9 truncated dump: nothing changed (PostgreSQL, MySQL), temporary database removed",
-      "Nothing was changed" in out and psql("select body from kb where id = 1") == "LIVE"
+check("T9 truncated dump: nothing changed (PostgreSQL, MySQL), temporary database removed, exit 1",
+      cli.last_rc == 1 and "Nothing was changed" in out and psql("select body from kb where id = 1") == "LIVE"
       and mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;") == "LIVE" and databases() == "bin_manager,postgres",
       databases())
 open(pgd, "wb").write(whole)
@@ -222,6 +273,69 @@ out = restore(ts)
 subprocess.run(["docker", "start", PG], capture_output=True)
 check("T9 old backup with postgres stopped: restored, says the password was not set",
       "Restore complete" in out and "its password was not set" in out, out[-400:])
+
+# --- T10 the backup on another install (fresh volumes, other passwords) ---
+ORIGINAL = {k: env_get(k) for k in ("MYSQL_ROOT_PASSWORD", "RABBITMQ_DEFAULT_PASS", "POSTGRES_PASSWORD")}
+# the broker password holds a blank, a $ and double quotes
+MARK = secrets.token_hex(8)
+OTHER_MQ = 'mq $x "' + MARK + '"'
+OTHER = {key: secrets.token_hex(12) for key in ORIGINAL}
+OTHER["RABBITMQ_DEFAULT_PASS"] = "'" + OTHER_MQ + "'"
+assert compose("down", "-v").returncode == 0
+env_set(**OTHER)
+cli.config["db_password"] = OTHER["MYSQL_ROOT_PASSWORD"]
+r = compose("up", "-d", "--wait", "db", "redis", "postgres")
+assert r.returncode == 0, r.stderr[-800:]
+# the healthcheck also passes against the temporary server of the first start, which has no TCP
+for _ in range(90):
+    if subprocess.run(["docker", "exec", DB, "sh", "-c", 'mysqladmin ping -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD"'],
+                      capture_output=True).returncode == 0:
+        break
+    time.sleep(2)
+mysql("CREATE DATABASE IF NOT EXISTS bin_manager; CREATE TABLE bin_manager.t7_marker (id INT PRIMARY KEY, note VARCHAR(64));"
+      "INSERT INTO bin_manager.t7_marker VALUES (1,'new-install');")
+
+out = restore(ts)
+check("T10 broker stopped, other password: refused before anything changes, exit 1, names the start command",
+      cli.last_rc == 1 and "Nothing was changed" in out and "docker compose up -d rabbitmq" in out
+      and mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;") == "new-install"
+      and env_get("MYSQL_ROOT_PASSWORD") == OTHER["MYSQL_ROOT_PASSWORD"],
+      (cli.last_rc, mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;"), out[-600:]))
+
+# started just now: the volume is being initialized while the restore asks for readiness
+assert compose("up", "-d", "rabbitmq").returncode == 0
+out = restore(ts)
+state = subprocess.run(["docker", "inspect", "-f", "{{.State.Status}} {{.RestartCount}}", MQ],
+                       capture_output=True, text=True).stdout.strip()
+check("T10 broker in its first start: the restore waits, completes (exit 0) and does not kill the broker",
+      cli.last_rc == 0 and "Restore complete." in out and "Waiting for RabbitMQ" in out and state == "running 0",
+      (cli.last_rc, state, out[-600:]))
+check("T10 data of the backup is there", mysql("SELECT note FROM bin_manager.t7_marker WHERE id=1;") == "pre-backup-state")
+mq_wait()
+check("T10 the broker logs in with the backup's password and no longer with the new install's",
+      mq_login(ORIGINAL["RABBITMQ_DEFAULT_PASS"]) and not mq_login(OTHER_MQ))
+
+# as after an interrupted restore: the configuration is the backup's, the broker still has the other
+# password. The same restore once more (the db container still has the new install's root password).
+LEFT_BEHIND = "left-behind-" + secrets.token_hex(8)
+mq(["rabbitmqctl", "change_password", "voipbin"], stdin=LEFT_BEHIND + "\n", check_ok=True)
+out = restore(ts)
+check("T10 the same restore again completes, exit 0, and gives the broker the backup's password",
+      cli.last_rc == 0 and "Restore complete." in out and mq_login(ORIGINAL["RABBITMQ_DEFAULT_PASS"])
+      and not mq_login(LEFT_BEHIND), (cli.last_rc, out[-600:]))
+
+subprocess.run(["docker", "stop", MQ], capture_output=True)
+out = restore(ts)
+check("T10 broker stopped, unchanged configuration: completes (exit 0) and says it was not checked",
+      cli.last_rc == 0 and "was not checked. If this backup" in out and "docker compose up -d rabbitmq" in out,
+      (cli.last_rc, out[-600:]))
+subprocess.run(["docker", "start", MQ], capture_output=True)
+mq_wait()
+
+logs = subprocess.run(["docker", "logs", MQ], capture_output=True, text=True)
+text = logs.stdout + logs.stderr
+check("T10 the broker log shows the change and holds no password",
+      "changed password for user" in text and ORIGINAL["RABBITMQ_DEFAULT_PASS"] not in text and MARK not in text)
 
 print()
 failed = [r for r in results if not r[1]]

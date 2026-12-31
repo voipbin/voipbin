@@ -1194,8 +1194,8 @@ These commands use manager container CLIs for direct resource management:
 | `version [--json]` | Show pinned image versions (table or JSON) |
 | `update [images\|scripts\|all]` | Update Docker images or scripts (pinned repos: `update all` = full safe upgrade: backup, git pull, migrate, recreate, verify) |
 | `update --check` | Dry-run to preview updates |
-| `backup` | Data backup (MySQL, PostgreSQL, recordings, config; not ClickHouse) into `backups/<ts>/`; the last 7 are kept |
-| `restore <ts> --force` | Restore DATA from a backup (DESTRUCTIVE; services must be stopped except db/redis/postgres; postgres must run when the backup holds `postgres.dump`) |
+| `backup` | Data backup (MySQL, PostgreSQL, recordings, config; not ClickHouse) into `backups/<ts>/`; the last 7 are kept. Exit code `0` only when the backup was made |
+| `restore <ts> --force` | Restore DATA from a backup (DESTRUCTIVE; services must be stopped except db/redis/postgres/rabbitmq; postgres must run when the backup holds `postgres.dump`, rabbitmq when the backup's RabbitMQ password differs). Exit code `0` only for the list and a completed restore |
 | `rollback [N]`, `rollback --list` | Replay image override snapshots. Refused when `versions.lock` exists (the normal case); for data recovery use `restore` |
 | `clean [options]` | Remove containers, data or generated files (asks for `yes`; `--force` when scripted) |
 | `config [key] [value]` | View/set CLI configuration |
@@ -1296,17 +1296,39 @@ sudo ./voipbin restore <timestamp> --force
 
 **Restoring a backup made before `poppy-manager`, or before Poppy?** Follow [Restoring a backup made before Poppy manager](#restoring-a-backup-made-before-poppy-manager) and, for a backup older than Poppy, [Restoring a backup taken before Poppy](#restoring-a-backup-taken-before-poppy), before `voipbin start`.
 
-`backup` dumps MySQL (all databases) and PostgreSQL (the knowledge bases, `postgres.dump`), archives the recording volumes and copies `.env`, `certs/` and `versions.lock` (plus the Komodo parts on a Komodo install). It does not include ClickHouse (timeline data) or `docker-compose.yml`. It runs while the services are up. **A backup holds your secrets and the text of your knowledge bases in plain text** (`.env`, on a Komodo install also `.env.komodo` and the Komodo database, and `postgres.dump`); copy it off the host. `restore` is destructive: it needs `--force` and all services stopped except `db`, `redis` and `postgres`, overwrites current data and flushes Redis afterwards. `rollback` is a different thing (image override history, unpinned repositories only); use `restore` for data.
+`backup` dumps MySQL (all databases) and PostgreSQL (the knowledge bases, `postgres.dump`), archives the recording volumes and copies `.env`, `certs/` and `versions.lock` (plus the Komodo parts on a Komodo install). It does not include ClickHouse (timeline data) or `docker-compose.yml`. It runs while the services are up. **A backup holds your secrets and the text of your knowledge bases in plain text** (`.env`, on a Komodo install also `.env.komodo` and the Komodo database, and `postgres.dump`); copy it off the host. `restore` is destructive: it needs `--force` and all services stopped except `db`, `redis`, `postgres` and `rabbitmq`, overwrites current data and flushes Redis afterwards. `rollback` is a different thing (image override history, unpinned repositories only); use `restore` for data.
 
 **PostgreSQL in backup and restore.**
 
 - `backup` needs the `postgres` service running. `voipbin stop` (without `--all`) stops it too: start it again with `sudo ./voipbin start postgres`. When the dump fails the whole backup fails, so `update all` stops there as well. Only an install whose `docker-compose.yml` has no `postgres` service is backed up without it, and `backup` says so.
 - For a backup that holds `postgres.dump`, `restore` needs `postgres` running. It loads the dump into a second database first and then renames it over the live one, so the knowledge bases stay as they were when anything fails before that, and tables that are not in the backup do not remain. While it runs the disk has to hold the knowledge bases twice, and a large one takes several minutes (the search index is built again). Database-level settings and grants you added by hand are not restored. If a restore is interrupted, run the same command again.
-- The password of the database role is set when its volume is first created and is not part of the dump. `restore` sets it to the `POSTGRES_PASSWORD` of the restored configuration (when `postgres` is running), so a backup of one install can be restored on another. For RabbitMQ see the next paragraph.
+- The password of the database role is set when its volume is first created and is not part of the dump. `restore` sets it to the `POSTGRES_PASSWORD` of the restored configuration (when `postgres` is running), so a backup of one install can be restored on another. For RabbitMQ see "RabbitMQ password" below.
 - A backup made without `postgres.dump` leaves the knowledge bases as they are.
 - A dump that was taken before the current `rag-manager` build is converted again after the restore. With a real Google key that is at least one billed request per chunk (see [rag-manager embedding model](#rag-manager-embedding-model-existing-installs)).
 
-**Restoring on another install.** `restore` does not change the RabbitMQ password, which the broker keeps from the first start of its volume. After restoring a backup of another install, the services that use RabbitMQ cannot log in until the broker's password matches the restored `RABBITMQ_DEFAULT_PASS`.
+**Exit codes.** `backup` exits `0` only when the backup was made. `restore` exits `0` only for the list (no arguments) and for a restore that printed `Restore complete`. A refusal, a wrong argument and a failed step exit `1`; on a Komodo install a failed Komodo step exits with its own code. A warning (for example a Redis flush that failed) does not change the code, so read the output of a restore. A script or a cron job can rely on this, for example in the crontab of `root` (use the path of your checkout):
+
+```
+0 3 * * * cd /path/to/voipbin/install && ./voipbin backup >>/var/log/voipbin-backup.log 2>&1 || logger -p user.err "voipbin backup failed"
+```
+
+**RabbitMQ password.** RabbitMQ keeps the password of the first start of its volume. `restore` sets it to the `RABBITMQ_DEFAULT_PASS` of the restored configuration, so the services can log in after a backup of another install is restored.
+
+- When the RabbitMQ user and password of the backup are the current ones, `restore` also works with `rabbitmq` stopped or not answering, and says that the password was not checked. If the backup is from another install, or an earlier restore was interrupted, start `rabbitmq` and run the same restore again.
+- When they differ, `rabbitmq` has to be running. Otherwise `restore` stops before anything changes and prints the command that starts it.
+- When the RabbitMQ user of the backup does not exist in the broker (someone changed `RABBITMQ_DEFAULT_USER` before the first start), `restore` stops before anything changes and prints the commands that create it.
+- A value that `.env` reads differently in a shell and in Docker Compose (for example a backslash without quotes) is not supported. The values that `init.sh` generates are letters and digits.
+
+**Restoring on another install.** A backup taken on a Komodo install can only be restored on a Komodo install, and the other way round.
+
+1. Install the new server the same way as the old one. For a backup of a Komodo install run `sudo ./voipbin install`. For a backup of a host install do not use `install`, which always sets up Komodo: follow [Install with the scripts](#install-with-the-scripts).
+2. Copy the backup folder into `install/backups/`, so that `install/backups/<timestamp>/manifest.json` exists.
+3. `sudo ./voipbin stop --all`
+4. Start the data services. Komodo install: `sudo ./voipbin start db`, then the same for `redis`, `postgres` and `rabbitmq`. Host install: `sudo docker compose up -d db redis postgres rabbitmq`. Wait until `sudo docker ps` shows the `db`, `postgres` and `rabbitmq` containers as `(healthy)`.
+5. `sudo ./voipbin restore <timestamp> --force`
+6. `sudo ./voipbin start`
+
+After the restore the admin password is the one of the backup, not the one the new install printed. If the restore fails after it imported MySQL, fix the problem and run the same restore again right away. Do not restart `db` first, and do not run `stop --all`: after a restart of `db` the MySQL root password of the configuration may no longer match the imported data.
 
 #### Scheduled Jobs
 
@@ -1819,7 +1841,7 @@ docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_
 sudo zgrep -c 'CREATE TABLE `poppy_data_imports`' backups/<timestamp>/mysql.sql.gz
 ```
 
-When it prints `0`, do this after `restore` has printed `Restore complete` (it refuses while services other than `db`, `redis` and `postgres` run; do not drop anything then) and **before `voipbin start`**, whichever release you run afterwards (also in the recovery after a failed `update all`):
+When it prints `0`, do this after `restore` has printed `Restore complete` (it refuses while services other than `db`, `redis`, `postgres` and `rabbitmq` run; do not drop anything then) and **before `voipbin start`**, whichever release you run afterwards (also in the recovery after a failed `update all`):
 
 ```bash
 docker exec voipbin-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot bin_manager -e "DROP TABLE IF EXISTS poppy_poppies, poppy_keys, poppy_grants, poppy_authorization_codes, poppy_device_codes, poppy_refresh_tokens, poppy_data_imports, poppy_schema_migrations"'
