@@ -189,7 +189,7 @@ check_compose_profiles_conflict() {
     # (b) internal mode with no COMPOSE_PROFILES key at all -> stale .env
     if ! grep -q '^COMPOSE_PROFILES=' "$env_file" 2>/dev/null; then
         if [[ "$(get_domain_mode "$env_file")" == "internal" ]]; then
-            COMPOSE_PROFILES_CONFLICT_REASON="stale .env, re-run ./scripts/init.sh --yes"
+            COMPOSE_PROFILES_CONFLICT_REASON="COMPOSE_PROFILES is missing from .env, add the line COMPOSE_PROFILES=internal-dns to it (do not re-run init.sh: it replaces the database passwords)"
             log_error "$COMPOSE_PROFILES_CONFLICT_REASON"
             return 1
         fi
@@ -976,7 +976,7 @@ regenerate_ip_config() {
 # =============================================================================
 # NOTE: api-manager/square-admin/square-meet/square-talk no longer have fixed
 # 10.100.0.x addresses (removed in Phase 1 of the horizontal-scale-architecture
-# design, docs/plans/2026-07-05) — DNS below resolves web-facing domains to the
+# design, docs/plans/2026-07-05 in voipbin/sandbox) — DNS below resolves web-facing domains to the
 # HOST's external IP; Docker port publishing (0.0.0.0:PORT:80/443) handles the
 # routing to whichever container is currently running that service.
 

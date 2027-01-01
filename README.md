@@ -121,7 +121,7 @@ Map the `*.voipbin.test` names to the server first (see [Networking & DNS](insta
 
 See [`install/README.md`](install/README.md) for the full guide, including DNS, certificates, upgrades, and troubleshooting.
 
-Migrating an existing `voipbin/sandbox` checkout? Follow [Migrating from voipbin/sandbox](install/README.md#migrating-from-voipbinsandbox) before you install. A new install in a new location does not pick up your existing data on its own.
+Coming from a `voipbin/sandbox` checkout? Its data cannot be moved to this installer. Read [Migrating from voipbin/sandbox](install/README.md#migrating-from-voipbinsandbox) before you install.
 
 ## Try the hosted demo
 

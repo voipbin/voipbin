@@ -36,7 +36,7 @@ sudo ./scripts/setup-host.sh
 ```
 
 The `start.sh` script handles everything after that:
-- Environment checks (stops when `.env` is missing; in internal mode it replaces self-signed certificates with mkcert ones)
+- Environment checks (stops when `.env` is missing; in internal mode, unless `TLS_MODE=byo`, it replaces all certificates with mkcert ones when the API certificate is missing or not signed by an mkcert CA; a changed host IP rewrites only the API certificate)
 - Database startup and schema migration
 - Starting all services
 - VoIP network interface check (run as root it calls `setup-host.sh` itself when something is missing; as a normal user it stops and names that command)
@@ -135,7 +135,9 @@ sudo ./voipbin clean --network
 # Remove the DNS configuration (also removes the containers)
 sudo ./voipbin clean --dns
 
-# Full cleanup, deletes all data: volumes, images, network, DNS and generated files
+# Full cleanup, deletes all data: volumes, images, network, DNS and generated files.
+# Kept, among others: backups/, mkcert and its CA, and, until a reboot, the addresses the
+# install added to the network interface
 sudo ./voipbin clean --all
 
 # View logs for a specific service
@@ -1082,15 +1084,17 @@ To avoid the manual certificate acceptance step, use `mkcert` (internal mode; br
 # Install mkcert and trust its CA for your user (internal mode, safe to repeat)
 sudo ./scripts/setup-host.sh
 
-# Replace self-signed certificates with mkcert ones (start.sh does this by itself)
+# Replaces all certificates with mkcert ones when the API certificate is missing or
+# not signed by an mkcert CA. To replace them in any other case: sudo rm certs/api/cert.pem first
 ./scripts/start.sh
+sudo ./voipbin restart kamailio
 
 # Restart browser
 ```
 
 Do not delete `certs/` and re-run `init` for this: `init` creates a new `.env` with new secrets, and a Komodo-managed install refuses it.
 
-After this, your browsers on this host trust `https://api.voipbin.test:8443`. A browser on another machine does not.
+After this, your browsers on this host trust `https://api.voipbin.test:8443`, provided your own CA signed the certificate (not the one of root, which a plain `sudo ./voipbin start` uses). A browser on another machine does not.
 
 ## Test Data Setup
 

@@ -155,18 +155,18 @@ check_cert_trust() {
         return
     fi
     if [[ ! -f "$api_cert" ]]; then
-        check_result cert-trust fail "no $api_cert — re-run ./scripts/init.sh"
+        check_result cert-trust fail "no $api_cert — TLS_MODE=byo: ./scripts/install-certs.sh <fullchain.pem> <privkey.pem>; otherwise run: sudo ./scripts/setup-host.sh (safe to repeat), then sudo CAROOT=\"\$(mkcert -CAROOT)\" ./voipbin start, then sudo ./voipbin restart kamailio"
         return
     fi
     if ! command -v mkcert &> /dev/null; then
-        check_result cert-trust fail "mkcert not installed — run: sudo ./scripts/setup-host.sh"
+        check_result cert-trust fail "mkcert not installed — TLS_MODE=byo: ignore this check and run ./scripts/doctor.sh; otherwise run: sudo ./scripts/setup-host.sh"
         return
     fi
 
     local caroot ca_subject cert_issuer
     caroot=$(mkcert -CAROOT 2>/dev/null)
     if [[ -z "$caroot" || ! -f "$caroot/rootCA.pem" ]]; then
-        check_result cert-trust fail "no mkcert root CA at ${caroot:-<unknown>}/rootCA.pem — run: sudo ./scripts/setup-host.sh"
+        check_result cert-trust fail "no mkcert root CA at ${caroot:-<unknown>}/rootCA.pem — TLS_MODE=byo: ignore this check (it compares with the mkcert CA, not with yours) and run ./scripts/doctor.sh; otherwise run: sudo ./scripts/setup-host.sh (safe to repeat), then sudo rm -f certs/api/cert.pem, then sudo CAROOT=\"\$(mkcert -CAROOT)\" ./voipbin start, then sudo ./voipbin restart kamailio"
         return
     fi
 
@@ -175,7 +175,7 @@ check_cert_trust() {
     if [[ -n "$cert_issuer" && "$cert_issuer" == "$ca_subject" ]]; then
         check_result cert-trust pass "cert issuer matches the mkcert CA at $caroot"
     else
-        check_result cert-trust fail "cert issuer does not match the mkcert CA at $caroot (CAROOT mismatch?) — run: sudo ./scripts/setup-host.sh"
+        check_result cert-trust fail "cert issuer does not match the mkcert CA at $caroot (CAROOT mismatch?) — TLS_MODE=byo: ignore this check (it compares with the mkcert CA, not with yours) and run ./scripts/doctor.sh; otherwise run: sudo ./scripts/setup-host.sh (safe to repeat), then sudo rm -f certs/api/cert.pem, then sudo CAROOT=\"\$(mkcert -CAROOT)\" ./voipbin start, then sudo ./voipbin restart kamailio"
     fi
 }
 

@@ -193,7 +193,7 @@ teardown() {
 # docker-compose.yml.dist - Container Fixed IPs
 # =============================================================================
 # NOTE: admin/meet/talk/api-manager static ipv4_address pins were removed in
-# Phase 1 of the horizontal-scale-architecture design (docs/plans/2026-07-05):
+# Phase 1 of the horizontal-scale-architecture design (docs/plans/2026-07-05 in voipbin/sandbox):
 # these services are only reached via published host ports + DNS, never
 # referenced by another service's hardcoded IP, so service-name DNS is safe
 # and sufficient. Asterisk-call/registrar/conference static IPs remain (they

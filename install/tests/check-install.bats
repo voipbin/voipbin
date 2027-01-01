@@ -596,7 +596,7 @@ exit 0'
     run_check
 
     [[ "$status" -eq 1 ]]
-    [[ "$output" == *'CHECK compose-profiles: fail stale .env, re-run ./scripts/init.sh --yes'* ]]
+    [[ "$output" == *'CHECK compose-profiles: fail COMPOSE_PROFILES is missing from .env, add the line COMPOSE_PROFILES=internal-dns to it'* ]]
 }
 
 @test "shell-exported COMPOSE_PROFILES contradicting .env fails the compose-profiles check" {

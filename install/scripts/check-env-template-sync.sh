@@ -33,13 +33,15 @@ INIT_SCRIPTS=(
 # =============================================================================
 # These are documented in .env.template for operator visibility but are
 # deliberately never written by init.sh. See
-# docs/plans/2026-07-30-sandbox-install-reliability-design.md §2.5.
+# docs/plans/2026-07-30-sandbox-install-reliability-design.md §2.5 in the
+# voipbin/sandbox repository.
 #
 # 1. compose-internal-default — docker-compose.yml reads these as
 #    ${VAR:-default} with a default matching the template, so the sandbox works
 #    without them being set. Only relevant when splitting the state layer across
 #    hosts (Track A externalization,
-#    docs/plans/2026-07-05-production-grade-horizontal-scale-design.md).
+#    docs/plans/2026-07-05-production-grade-horizontal-scale-design.md in the
+#    voipbin/sandbox repository).
 # 2. dead — docker-compose.yml sets RTPENGINE_INTERFACE unconditionally from
 #    RTPENGINE_EXTERNAL_IP, so setting it in .env has no effect. Documented so a
 #    curious operator understands why, not because it is overridable.
