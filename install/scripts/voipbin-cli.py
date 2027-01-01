@@ -6802,6 +6802,7 @@ Type 'registrar <subcommand> help' for more details.
             print(f"  Next steps      add AI provider keys (optional): edit .env, then 'sudo ./voipbin start'")
             print(f"                  check health anytime: sudo ./voipbin doctor")
             print(f"                  undo host changes: sudo ./voipbin clean --dns / --network")
+            print("                  (addresses the install added to the network interface stay until a reboot)")
             if optional:
                 print("  TTS             set GOOGLE_APPLICATION_CREDENTIALS to a Google Cloud key file in .env;")
                 print("                  on a Komodo install in the Komodo Variable VOIPBIN__GOOGLE_APPLICATION_CREDENTIALS;")
@@ -10250,7 +10251,7 @@ def render_help():
   stop [--all]      Stop app services (--all for everything)
   restart [service] Restart services
   logs <service>    View logs (-f to follow)
-  update [options]  Update (scripts, all, keys, --check) - 'update all' = full pinned upgrade
+  update [options]  Update (images, scripts, all, --check) - 'update all' = full pinned upgrade
   backup            Full data backup (MySQL, PostgreSQL, recordings, config) to backups/<ts>/
   restore <ts>      Restore DATA incl. knowledge bases (DESTRUCTIVE, needs --force + app services stopped)
 
@@ -10269,7 +10270,8 @@ def render_help():
   help api          Resource commands (extension, agent, call, flow, ...)
   clear, exit       Clear screen, exit
 
-Undo host changes: clean --dns, clean --network, scripts/setup-dns.sh --uninstall
+Undo host changes: clean --dns (or scripts/setup-dns.sh --uninstall), clean --network
+(addresses the install added to the network interface stay until a reboot)
 Type 'help <command>' for detailed usage.
 """
 

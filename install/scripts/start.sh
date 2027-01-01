@@ -176,7 +176,7 @@ setup_mkcert() {
             log_warn "Existing certificates are self-signed (not browser-trusted)"
             needs_regen=true
         else
-            log_info "Certificates: mkcert (browser-trusted)"
+            log_info "Certificates: signed by an mkcert CA (trust store not checked)"
         fi
     else
         needs_regen=true
@@ -227,7 +227,7 @@ setup_mkcert() {
             log_warn ".env not found - skipping certificate update in .env"
         fi
 
-        log_info "Certificates regenerated with mkcert (browser-trusted)"
+        log_info "Certificates regenerated with mkcert (browsers trust them only if its CA is in your trust store)"
 
         # Restart services that use the certificates if they're running
         if [ "$(komodo_mode)" != "none" ]; then

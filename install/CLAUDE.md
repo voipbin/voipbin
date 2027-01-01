@@ -1002,7 +1002,7 @@ Key services:
 - `schedule-manager` - Platform-internal cron (VOIP-1281): number renewal,
   execution-audit retention, and a nightly in-stack DB backup, all DB-scheduled
   and dispatched via RabbitMQ RPC like every other manager — no external
-  CronJob or host crontab. See README.md "Scheduled Jobs (VOIP-1281)" for the
+  CronJob or host crontab. See README.md "Scheduled Jobs" for the
   seeded schedules, `schedule-control` CLI, and the host-side gaps (offsite
   backup copy, host OS maintenance) that stay operator-owned by design.
   The scheduled DB backup runs via `mariadb-dump` (see `pkg/backuphandler`),

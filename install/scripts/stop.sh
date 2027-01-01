@@ -22,7 +22,7 @@ show_usage() {
     echo "For cleanup operations:"
     echo "  voipbin> clean --volumes   # Remove docker volumes"
     echo "  voipbin> clean --purge     # Remove .env, certs, configs"
-    echo "  voipbin> clean --all       # Full reset to pre-init state"
+    echo "  voipbin> clean --all       # Full reset"
     echo ""
 }
 

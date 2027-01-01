@@ -1387,7 +1387,7 @@ EOF
     if [[ "$INIT_TLS_MODE" == "byo" ]]; then
         log_info "  SSL Certs:      operator-provided (BYO), managed via scripts/install-certs.sh"
     elif [[ "$USE_MKCERT" == "true" ]]; then
-        log_info "  SSL Certs:      signed by the mkcert CA"
+        log_info "  SSL Certs:      mkcert (files that already existed were kept; start.sh replaces self-signed ones)"
     else
         log_warn "  SSL Certs:      self-signed (start.sh replaces them with mkcert certificates)"
         echo ""
