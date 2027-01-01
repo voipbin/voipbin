@@ -3137,7 +3137,7 @@ class VoIPBinCLI:
             "prepare-customer": ("Prepare the install admin's customer for PSTN calls (safe to repeat)", "prepare-customer [--admin-email <email>] [--admin-password-file <path>]\n  Ensures: identity verified, admin agent permission 33 (ProjectSuperAdmin + CustomerAdmin), billing plan\n  unlimited, and an outbound config. A missing outbound config is created with every country in the\n  destination whitelist; an EMPTY whitelist is filled the same way; a non-empty whitelist is kept.\n  It is declarative: running it again restores these settings even if you changed them on purpose\n  (admin permission lowered, whitelist emptied to block calls, billing plan). Do not run it again on an\n  install where you blocked outbound calls on purpose. A rejected identity verification is never overridden.\n  The admin password is only used to log in and is never changed: give it with --admin-password-file <path>\n  or type it at the prompt (terminal only). --admin-email defaults to the\n  admin of the guided install. 'voipbin install' runs this as its last step.\n  Last line: VOIPBIN_PREPARE: status=ok|error ...  Exit code 0 ok, 1 failure, 2 script missing"),
             "install": ("Guided install (checks, configuration, host setup, start, admin account, PSTN preparation)", "install [--yes] [--admin-email <email>] [--admin-password-file <path>]\n          [--mode internal|external --domain <d> --tls byo --cert <f> --key <f>]\n          [--web-reverse-proxy] [--resume] [--reset-admin-password]\n  install                     Interactive: asks before changing the host and for the admin email\n  install --yes --admin-email <e> --admin-password-file <path>\n                              Non-interactive; the generated admin password is written to <path> (0600,\n                              must not exist; a relative path is relative to this directory)\n  install --resume            Continue an install that stopped after the configuration step\n  --reset-admin-password      Set a new password when the admin account already exists\n  Last line: VOIPBIN_INSTALL: status=ok|error ...  Exit code 0 ok, 1 user/verification error, 2 environment error"),
             "init": ("Generate configuration only (.env, certificates)", "init [init.sh options]\n  Runs scripts/init.sh with the given options (for example --yes, --mode external ...)\n  'install' runs this for you."),
-            "clean": ("Remove containers, data or generated files", "clean [options] [--force]\n  clean --containers  Remove app containers (keeps db/redis/mq/dns)\n  clean --volumes     Remove docker volumes: MySQL, PostgreSQL and ClickHouse databases,\n                      call recordings, Redis and RabbitMQ data\n  clean --images      Remove docker images\n  clean --network     Teardown VoIP network interfaces\n  clean --dns         Remove DNS configuration\n  clean --purge       Remove generated files (.env, certs, configs, docker-compose.yml, versions.lock)\n  clean --all         All of the above (full reset)\n  --volumes/--images/--purge/--all list what will be removed and ask for 'yes';\n  --force skips the question (required when not run from a terminal)"),
+            "clean": ("Remove containers, data or generated files", "clean [options] [--force]\n  clean --containers  Remove app containers (keeps db/redis/mq/dns)\n  clean --volumes     Remove docker volumes: MySQL, PostgreSQL and ClickHouse databases,\n                      call recordings, Redis and RabbitMQ data\n  clean --images      Remove docker images\n  clean --network     Teardown VoIP network interfaces\n  clean --dns         Remove DNS configuration\n  clean --purge       Remove generated files (.env, certs, configs, docker-compose.yml, versions.lock)\n  clean --all         All of the above (full reset)\n                      Kept, among others: backups/, mkcert and its CA, and (until a reboot) the addresses\n                      the install added to the network interface\n  --volumes/--images/--purge/--all list what will be removed and ask for 'yes';\n  --force skips the question (required when not run from a terminal)"),
             "update": ("Update the install", "update [subcommand] [--check] [--skip-backup]\n  update               Pull latest Docker images + restart services\n                       (pinned repo: pulls pinned digests only; real upgrades = 'update all')\n  update --check       Dry-run: show available image updates\n  update scripts       Update scripts/configs from GitHub (with backup)\n  update scripts --check  Dry-run: show what would change\n  update all           Full upgrade. Pinned repo: backup -> git pull -> compose pull\n                       -> migrate -> up -d -> verify (safe-ordered)\n  update all --skip-backup  Skip the automatic pre-upgrade backup (pinned repo)\n  update all --check   Dry-run: describe the upgrade plan, change nothing"),
             "backup": ("Create a full data backup", "backup\n  Dumps MySQL (all databases) and PostgreSQL (knowledge bases; the postgres\n  service has to be running), archives recording volumes, and copies\n  .env/certs/versions.lock into backups/<timestamp>/config/ (chmod 700/600).\n  Runs while services are up (mysqldump --single-transaction).\n  Retention: last 7 backups are kept.\n  Exit code 0 only when the backup was made, 1 otherwise.\n  NOTE: backups contain your full .env secrets and knowledge base text in plaintext - copy them\n  off-host (rsync/rclone) for real disaster recovery."),
             "restore": ("Restore data from a backup (DESTRUCTIVE)", "restore <timestamp> --force\n  restore              List available backups\n  restore <ts> --force Restore MySQL + PostgreSQL dumps + recordings + config from backups/<ts>/\n  DESTRUCTIVE: overwrites current DATA. Requires --force AND all services\n  stopped except db, redis, postgres and rabbitmq (postgres must be running when the\n  backup holds a PostgreSQL dump). Sets the PostgreSQL and RabbitMQ passwords to those\n  of the restored configuration; a backup of another install needs rabbitmq running.\n  Flushes Redis after import. Exit code 0 only for the list and a completed restore.\n  (restore = DATA from backups/. rollback = image override history, unpinned repos only.)"),
@@ -3568,8 +3568,9 @@ class VoIPBinCLI:
         replicas of either service today duplicate-executes those jobs. This
         is an ordinary application of the no-premature-hardening policy: we
         warn loudly rather than build a distributed lock nobody has asked for
-        yet. See docs/plans/2026-07-05-production-grade-horizontal-scale-design.md
-        §1.4 for the full analysis.
+        yet. See the voipbin/sandbox repository,
+        docs/plans/2026-07-05-production-grade-horizontal-scale-design.md
+        §1.4, for the full analysis.
         """
         RISKY_SERVICES = ("billing-manager", "ai-manager")
         output = run_cmd("docker compose ps --format json 2>/dev/null")
@@ -5861,7 +5862,7 @@ Type 'registrar <subcommand> help' for more details.
                         print(f"  {green('●')} {item}: found")
         else:
             print(f"  {red('○')} Certificates directory not found")
-            print(f"      Run 'init' to generate certificates")
+            print("      Run 'start' to create them (TLS_MODE=byo: ./scripts/install-certs.sh). A new install runs 'init' first.")
 
         print()
 
@@ -5888,7 +5889,7 @@ Type 'registrar <subcommand> help' for more details.
         print("  1. Restart your browser")
         print("  2. This installed the CA of root. For your own browser, run as your own user (without sudo):")
         print("     mkcert -install")
-        print("  3. Self-signed certificates are replaced on the next start. Sign them with your CA:")
+        print("  3. If the API certificate is self-signed, the next start replaces all certificates. Sign them with your CA:")
         print('     sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start')
         print("     Then restart your browser again.")
         print()
@@ -6918,6 +6919,8 @@ Type 'registrar <subcommand> help' for more details.
             print("  --dns         Remove DNS configuration")
             print("  --purge       Remove generated files (.env, certs, configs, docker-compose.yml, versions.lock)")
             print("  --all         All of the above (full reset)")
+            print("                Kept, among others: backups/, mkcert and its CA, and (until a reboot) the addresses")
+            print("                the install added to the network interface")
             print("  --force       Do not ask for confirmation (required when not run from a terminal)")
             return
 

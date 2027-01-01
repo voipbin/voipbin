@@ -173,10 +173,10 @@ setup_mkcert() {
     if [ -f "$api_cert" ]; then
         # mkcert certs typically include "mkcert" in the issuer
         if ! openssl x509 -in "$api_cert" -noout -issuer 2>/dev/null | grep -qi "mkcert"; then
-            log_warn "Existing certificates are self-signed (not browser-trusted)"
+            log_warn "The API certificate is not signed by an mkcert CA; all certificates will be replaced"
             needs_regen=true
         else
-            log_info "Certificates: signed by an mkcert CA (trust store not checked)"
+            log_info "API certificate: signed by an mkcert CA (trust store and other certificates not checked)"
         fi
     else
         needs_regen=true
@@ -788,7 +788,11 @@ main() {
         echo ""
         log_error "Environment validation failed!"
         log_error "Please fix the errors above and try again."
-        log_error "You can regenerate .env with: voipbin> init"
+        log_error "Do not run init on an install that has data: it replaces the database passwords in .env."
+        log_error "TLS_MODE=byo: run ./scripts/install-certs.sh <fullchain.pem> <privkey.pem>, then start again."
+        log_error "Otherwise: delete certs/api/cert.pem, then run: sudo CAROOT=\"\$(mkcert -CAROOT)\" ./voipbin start, then sudo ./voipbin restart kamailio"
+        log_error "On an install without Komodo the lines API_SSL_CERT_BASE64=, API_SSL_PRIVKEY_BASE64=,"
+        log_error "HOOK_SSL_CERT_BASE64= and HOOK_SSL_PRIVKEY_BASE64= must exist in .env (they may be empty)."
         exit 1
     fi
 

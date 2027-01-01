@@ -316,13 +316,14 @@ certs_fixture() {
     [[ "$(cat "$T/out.txt")" != *'init.sh'* ]]
 }
 
-@test "check_certs_env_sync none: the fix text is unchanged" {
+@test "check_certs_env_sync none: the internal fix creates new certificates and never names init.sh" {
     install_env
     certs_fixture
     rm -f "$PROJECT_DIR/.env.komodo"
     DOCTOR_MODE="internal"
     check_certs_env_sync > "$T/out.txt"
-    grep -q '^FIX certs-env-sync: ./scripts/init.sh (rewrites the four SSL vars)$' "$T/out.txt"
+    grep -qF 'otherwise: sudo ./scripts/setup-host.sh (safe to repeat), then sudo rm -f certs/api/cert.pem, then sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start' "$T/out.txt"
+    [[ "$(cat "$T/out.txt")" != *'init.sh'* ]]
 }
 
 @test "check_certs_env_sync with Komodo: a copy that matches the files passes (write-through copy is read)" {

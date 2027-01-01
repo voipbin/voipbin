@@ -216,7 +216,7 @@ Every entry point script ends with a machine-parseable result line (`VOIPBIN_INI
 What `start` does after initialization (`start.sh`, also used by the guided install):
 
 1. Checks dependencies and that `.env` exists. `start` does not create `.env`: without it the script stops with ".env file not found!" and asks you to run `init` first.
-2. Checks the certificates and validates the configuration. Internal mode needs mkcert (`setup-host.sh` installs it): without it the script stops, and a self-signed certificate is replaced with an mkcert one.
+2. Checks the certificates and validates the configuration. With `TLS_MODE=byo` your certificate is only checked (a missing or expired one stops the start) and never replaced. Otherwise internal mode needs mkcert (`setup-host.sh` installs it): without it the script stops. It looks only at the API certificate (`certs/api/cert.pem`): when that file is missing or not signed by an mkcert CA, all certificates are created again with mkcert; otherwise this step changes none, also when another one is self-signed. A changed host IP still rewrites the API certificate later in the start.
 3. Detects a changed host IP and regenerates the IP-dependent configuration.
 4. Starts the infrastructure (MySQL, Redis, RabbitMQ) and creates the databases when needed.
 5. Generates the CoreDNS configuration and starts all services.
@@ -239,7 +239,7 @@ in `.env` as `DOMAIN_MODE`:
 |---|---|---|
 | Base domain | `voipbin.test` (IANA reserved TLD, RFC 2606) | Your real domain (e.g. `example.com`) |
 | DNS | Automatic. CoreDNS container plus `/etc/resolv.conf` forwarding | Operator-managed A records at your DNS provider |
-| TLS | Automatic. mkcert (trusted by browsers on this host) | Bring your own certificate (Let's Encrypt recipe below) |
+| TLS | Automatic. mkcert (browsers trust it only when its CA is in your trust store, see [SSL Certificate Trust](#ssl-certificate-trust)) | Bring your own certificate (Let's Encrypt recipe below) |
 | Reachable from | This machine and your LAN | Any host that can route to your IPs |
 | Best for | Local development, demos, evaluation | An install shared under a real domain |
 
@@ -1954,56 +1954,15 @@ Do **not** run `scripts/poppy-rollback.sql` after restoring such a backup: it wo
 
 ### Migrating from voipbin/sandbox
 
-The `voipbin/sandbox` repository is retired; its installer is the `install/` directory of this repository. This section is only for a **running** `voipbin/sandbox` checkout with real data (customers, extensions, call history). A new install skips it.
+The `voipbin/sandbox` repository is retired; its installer is the `install/` directory of this repository. A `voipbin/sandbox` checkout **cannot be migrated**: its main database has the earlier schema, which this install does not support, and there is no data transfer between the two (see [Upgrading an Existing Install](#upgrading-an-existing-install)).
 
-Do **not** just clone this repository and run `init.sh` in the new location. That generates a new `.env` with fresh random credentials and, unless you take the steps below, a different Docker Compose project name, which changes the volume and network names Docker uses to find your data. Only a checkout that already uses service-owned database schemas can be migrated; check with the command in [Upgrading an Existing Install](#upgrading-an-existing-install).
+Do not copy its `.env` or `certs/` into `install/`, and do not set `COMPOSE_PROJECT_NAME=sandbox` to reuse its volumes. The new services would run on the old database, which lacks columns they need, and the old settings do not match the new images.
 
-**The project name.** `scripts/common.sh` (`derive_compose_project_name()`, shared by `setup-host.sh`, `start.sh`, `doctor.sh` and `setup-voip-network.sh`) takes the Compose project name from the exported `COMPOSE_PROJECT_NAME` shell variable, otherwise from the checkout directory name. It never reads `COMPOSE_PROJECT_NAME` out of `.env`. A checkout in `voipbin/sandbox/` used the name `sandbox` (volumes such as `sandbox_db_data`, network `sandbox_default`); a checkout in `voipbin/install/` defaults to `install`, so your `sandbox_*` volumes would look gone although the data is still on disk.
+Make a new install instead:
 
-**Before the first start (step 5).** While the old stack still runs, stop every campaign in `run`: do the steps under "Campaigns" in the Upgrade notes of [CHANGELOG.md](CHANGELOG.md). A campaign left in `run` can start dialing as soon as the new services are up, and your carrier bills those calls.
-
-The new `rag-manager` migrates your PostgreSQL database when it starts, and the earlier image cannot start on it afterwards. Read [rag-manager embedding model (existing installs)](#rag-manager-embedding-model-existing-installs) and do its two preparation steps: dump PostgreSQL while the old stack still runs (a backup of the old checkout does not hold it, so this dump stays necessary), and, only if you need another location, add the location line to the new `voipbin/install/docker-compose.yml` after step 2.
-
-1. Clone the new repository next to your old checkout, not on top of it:
-
-   ```bash
-   git clone https://github.com/voipbin/voipbin.git
-   ```
-
-2. Copy your state into `voipbin/install/` before you run any script:
-
-   ```bash
-   cp /path/to/old/sandbox/.env voipbin/install/.env
-   cp -r /path/to/old/sandbox/certs voipbin/install/certs
-   # init.sh normally creates these two files, but it is skipped here (step 4):
-   cp voipbin/install/docker-compose.yml.dist voipbin/install/docker-compose.yml
-   cp voipbin/install/versions.lock.dist voipbin/install/versions.lock
-   # If present in the old checkout:
-   cp /path/to/old/sandbox/config/dummy-gcp-credentials.json voipbin/install/config/ 2>/dev/null || true
-   cp /path/to/old/sandbox/.test_data_initialized voipbin/install/ 2>/dev/null || true
-   ```
-
-3. Export the old project name in every shell from which you run `scripts/*.sh` or `docker compose` (put it in your shell profile):
-
-   ```bash
-   export COMPOSE_PROJECT_NAME=sandbox
-   ```
-
-   `sudo` normally does not pass this variable on, so give it on the command line of every `sudo` call, also in later operation, for example `sudo COMPOSE_PROJECT_NAME=sandbox ./voipbin start`. Without it the command works on a project named `install` and does not find your volumes.
-
-4. **Do not run `./scripts/init.sh --yes`** on the copied `.env`. With the same mode and domain it overwrites `.env` and regenerates `JWT_KEY`, `MYSQL_ROOT_PASSWORD`, `RABBITMQ_DEFAULT_PASS`, `DATABASE_ASTERISK_PASSWORD` and `POSTGRES_PASSWORD`, which would no longer match the credentials stored in your existing database and RabbitMQ volumes. (`AMI_PASSWORD` is always the fixed `asterisk`, and an existing valid value of each of `MCP_SECRET_ENCRYPTION_KEYS`, `ENGINE_BASE_KEY_ENCRYPTION_KEYS` and `POPPY_ENCRYPTION_KEYS` is kept.) Skip `init.sh` entirely.
-
-5. Go straight to host setup, start and verify:
-
-   ```bash
-   sudo COMPOSE_PROJECT_NAME=sandbox ./scripts/setup-host.sh
-   ./scripts/start.sh
-   ./scripts/check-install.sh
-   ```
-
-   These scripts are idempotent and probe existing state, so they do not repeat what your old checkout did, as long as `COMPOSE_PROJECT_NAME` resolves to `sandbox`. Run `./scripts/doctor.sh` if anything looks off.
-
-A migrated install runs Docker Compose directly (it is not managed by Komodo). Once it is healthy you can retire the old directory, after your own backup of `.env`, `certs/` and the volumes.
+1. While the old stack still runs, write down what you want to enter again (customers, extensions, flows, provider keys).
+2. In the old checkout run `sudo ./voipbin clean --network`, in internal mode with `--dns` added. It removes the old containers and network interfaces, which would conflict with the new install, and keeps the volumes and files. Do not add `--volumes`, `--purge` or `--all` while you may still need the old data.
+3. If you exported `COMPOSE_PROJECT_NAME` in your shell, unset it. Then follow [Install](#install) in a new clone. Enter the provider keys under the names listed in [Provider keys](#provider-keys); some names changed.
 
 ---
 
@@ -2787,7 +2746,8 @@ docker compose restart schedule-manager
 
 ```bash
 # Stop all services and remove volumes (lists what goes and asks for 'yes';
-# --force skips the question)
+# --force skips the question). Kept, among others: backups/, mkcert and its CA, and, until a
+# reboot, the addresses the install added to the network interface
 sudo ./voipbin stop --all
 sudo ./voipbin clean --all --force
 

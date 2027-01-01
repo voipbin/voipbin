@@ -6,7 +6,7 @@
 # The doctor never mutates anything - it only diagnoses and prescribes.
 #
 # Usage: ./scripts/doctor.sh
-# Output contract (docs/plans/2026-08-02-sandbox-doctor-design.md §3):
+# Output contract (voipbin/sandbox docs/plans/2026-08-02-sandbox-doctor-design.md §3):
 #   DOCTOR <name>: pass|fail|warn|skip <detail>   (one line per check)
 #   FIX <name>: <exact command or action>   (immediately after its DOCTOR fail/warn line)
 # `grep '^FIX '` yields every prescription exactly once, in check order - the
@@ -326,9 +326,9 @@ check_domain_mode() {
     install_gate domain-mode || return
     local raw; raw=$(get_env_var "$ENV_FILE" DOMAIN_MODE)
     if [[ -n "$raw" && "$raw" != "internal" && "$raw" != "external" ]]; then
-        doctor_fail domain-mode "DOMAIN_MODE='$raw' invalid (expected internal or external)" "./scripts/init.sh --yes"
+        doctor_fail domain-mode "DOMAIN_MODE='$raw' invalid (expected internal or external)" "set DOMAIN_MODE in .env to the mode of this install (internal or external)"
     elif ! grep -q '^COMPOSE_PROFILES=' "$ENV_FILE" 2>/dev/null; then
-        doctor_fail domain-mode "COMPOSE_PROFILES key missing: stale .env, re-run ./scripts/init.sh --yes" "./scripts/init.sh --yes"
+        doctor_fail domain-mode "COMPOSE_PROFILES key missing from .env" "add the line COMPOSE_PROFILES=internal-dns to .env (external mode: COMPOSE_PROFILES= or, with WEB_REVERSE_PROXY=true, COMPOSE_PROFILES=web-proxy)"
     else
         doctor_result domain-mode pass "DOMAIN_MODE=$DOCTOR_MODE, COMPOSE_PROFILES key present"
     fi
@@ -343,7 +343,7 @@ check_compose_profiles() {
     elif [[ "$COMPOSE_PROFILES_CONFLICT_REASON" == *"unset COMPOSE_PROFILES"* ]]; then
         doctor_fail compose-profiles "$COMPOSE_PROFILES_CONFLICT_REASON" "unset COMPOSE_PROFILES"
     else
-        doctor_fail compose-profiles "$COMPOSE_PROFILES_CONFLICT_REASON" "./scripts/init.sh --yes"
+        doctor_fail compose-profiles "$COMPOSE_PROFILES_CONFLICT_REASON" "add the line COMPOSE_PROFILES=internal-dns to .env"
     fi
 }
 
@@ -447,7 +447,7 @@ check_certs() {
     install_gate certs || return
     local cert="$CERTS_DIR/api/cert.pem" key="$CERTS_DIR/api/privkey.pem"
     if [[ ! -f "$cert" || ! -f "$key" ]]; then
-        local mfix="re-run ./scripts/init.sh"
+        local mfix='TLS_MODE=byo: ./scripts/install-certs.sh <fullchain.pem> <privkey.pem>; otherwise: sudo ./scripts/setup-host.sh (safe to repeat), then sudo rm -f certs/api/cert.pem, then sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start, then sudo ./voipbin restart kamailio'
         [[ "$DOCTOR_MODE" == "external" ]] && mfix="./scripts/install-certs.sh <fullchain.pem> <privkey.pem>"
         doctor_fail certs "missing $cert and/or $key" "$mfix"
         return
@@ -455,13 +455,13 @@ check_certs() {
     local problems=() warns=() notes=() fix=""
     if ! openssl x509 -in "$cert" -noout -checkend 0 &> /dev/null; then
         problems+=("certificate expired")
-        if [[ "$DOCTOR_MODE" == "external" ]]; then fix="renew and re-run ./scripts/install-certs.sh"; else fix="re-run ./scripts/init.sh"; fi
+        if [[ "$DOCTOR_MODE" == "external" ]]; then fix="renew and re-run ./scripts/install-certs.sh"; else fix='TLS_MODE=byo: ./scripts/install-certs.sh <fullchain.pem> <privkey.pem>; otherwise: sudo ./scripts/setup-host.sh (safe to repeat), then sudo rm -f certs/api/cert.pem, then sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start, then sudo ./voipbin restart kamailio'; fi
     elif ! openssl x509 -in "$cert" -noout -checkend 1209600 &> /dev/null; then
         warns+=("certificate expires within 14 days")
     fi
     if [[ -z "$DOCTOR_TLS_MODE" ]]; then
         # a legacy .env without TLS_MODE must not false-fail as BYO self-signed
-        notes+=("TLS_MODE unset (stale .env, re-run ./scripts/init.sh --yes): SAN/issuer clauses skipped")
+        notes+=("TLS_MODE unset (add TLS_MODE=mkcert, selfsigned or byo to .env, matching your certificate): SAN/issuer clauses skipped")
     elif [[ "$DOCTOR_TLS_MODE" == "selfsigned" ]]; then
         notes+=("TLS_MODE=selfsigned: SAN/issuer clauses skipped (CN-only cert by design)")
     else
@@ -498,13 +498,13 @@ check_certs() {
     fi
     if [[ ${#problems[@]} -gt 0 ]]; then
         if [[ -z "$fix" ]]; then
-            if [[ "$DOCTOR_MODE" == "external" ]]; then fix="./scripts/install-certs.sh <fullchain.pem> <privkey.pem>"; else fix="sudo ./scripts/setup-host.sh"; fi
+            if [[ "$DOCTOR_MODE" == "external" ]]; then fix="./scripts/install-certs.sh <fullchain.pem> <privkey.pem>"; else fix='TLS_MODE=byo: ./scripts/install-certs.sh <fullchain.pem> <privkey.pem>; otherwise: sudo ./scripts/setup-host.sh (safe to repeat), then sudo rm -f certs/api/cert.pem, then sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start, then sudo ./voipbin restart kamailio'; fi
         fi
         doctor_fail certs "$(doctor_join '; ' "${problems[@]}")" "$fix"
         return
     fi
     if [[ ${#warns[@]} -gt 0 ]]; then
-        if [[ "$DOCTOR_MODE" == "external" ]]; then fix="renew and re-run ./scripts/install-certs.sh"; else fix="re-run ./scripts/init.sh"; fi
+        if [[ "$DOCTOR_MODE" == "external" ]]; then fix="renew and re-run ./scripts/install-certs.sh"; else fix='TLS_MODE=byo: ./scripts/install-certs.sh <fullchain.pem> <privkey.pem>; otherwise: sudo ./scripts/setup-host.sh (safe to repeat), then sudo rm -f certs/api/cert.pem, then sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start, then sudo ./voipbin restart kamailio'; fi
         doctor_warn certs "$(doctor_join '; ' "${warns[@]}")" "$fix"
         return
     fi
@@ -513,7 +513,8 @@ check_certs() {
     doctor_result certs pass "$detail"
 }
 
-# install-certs.sh rewrites the four vars; init.sh does in internal mode.
+# install-certs.sh rewrites the four vars; in internal mode start.sh does when it
+# creates new certificates.
 check_certs_env_sync() {
     install_gate certs-env-sync || return
     local cert="$CERTS_DIR/api/cert.pem" key="$CERTS_DIR/api/privkey.pem"
@@ -545,7 +546,7 @@ check_certs_env_sync() {
     elif [[ "$DOCTOR_MODE" == "external" ]]; then
         doctor_fail certs-env-sync "out of sync with certs/api: ${out_of_sync[*]}" "./scripts/install-certs.sh <fullchain.pem> <privkey.pem> (rewrites the four SSL vars)"
     else
-        doctor_fail certs-env-sync "out of sync with certs/api: ${out_of_sync[*]}" "./scripts/init.sh (rewrites the four SSL vars)"
+        doctor_fail certs-env-sync "out of sync with certs/api: ${out_of_sync[*]}" 'TLS_MODE=byo: ./scripts/install-certs.sh <fullchain.pem> <privkey.pem>; otherwise: sudo ./scripts/setup-host.sh (safe to repeat), then sudo rm -f certs/api/cert.pem, then sudo CAROOT="$(mkcert -CAROOT)" ./voipbin start, then sudo ./voipbin restart kamailio (the four lines must exist in .env, they may be empty)'
     fi
 }
 

@@ -207,7 +207,8 @@ EOF
 # itself was verified by direct code inspection (multiple design/code
 # review rounds traced the exact line numbers); see
 # docs/plans/2026-08-02-dns-hijack-spof-design.md §2 and
-# docs/plans/2026-08-02-dns-hijack-spof-implementation-plan.md Step 2.
+# docs/plans/2026-08-02-dns-hijack-spof-implementation-plan.md Step 2
+# (both in the voipbin/sandbox repository).
 
 # Points RESOLV_CONF/RESOLV_BACKUP/RESOLV_UPSTREAMS/SYSTEMD_RESOLVE_CONF at
 # TEST_TEMP_DIR so setup_linux()/uninstall_linux() can be exercised for

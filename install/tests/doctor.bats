@@ -1023,7 +1023,7 @@ exec "'"$real_openssl"'" "$@"'
 
     [[ "$status" -eq 1 ]]
     [[ "$output" == *'DOCTOR domain-mode: fail'* ]]
-    [[ "$output" == *'DOCTOR compose-profiles: fail stale .env, re-run ./scripts/init.sh --yes'* ]]
+    [[ "$output" == *'DOCTOR compose-profiles: fail COMPOSE_PROFILES is missing from .env, add the line COMPOSE_PROFILES=internal-dns to it'* ]]
 }
 
 @test "invalid DOMAIN_MODE clamps the final line to mode=unknown and both dns checks skip truthfully" {

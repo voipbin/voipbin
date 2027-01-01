@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Behavioral test for the billing-manager/ai-manager replica>1 startup guard
 added in Phase 1 (address externalization) of the horizontal-scale-architecture
-design (docs/plans/2026-07-05-production-grade-horizontal-scale-design.md §1.4).
+design (docs/plans/2026-07-05-production-grade-horizontal-scale-design.md §1.4
+in the voipbin/sandbox repository).
 
 Contracts:
   G1: replica count 1 for billing-manager/ai-manager -> no warning printed

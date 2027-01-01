@@ -166,7 +166,7 @@ teardown() {
     run check_compose_profiles_conflict "$PROJECT_DIR/.env"
 
     [[ "$status" -eq 1 ]]
-    [[ "$output" == *'stale .env, re-run ./scripts/init.sh --yes'* ]]
+    [[ "$output" == *'add the line COMPOSE_PROFILES=internal-dns'* ]]
 }
 
 @test "check_compose_profiles_conflict passes on clean internal .env" {
@@ -231,7 +231,7 @@ teardown() {
     run env -u COMPOSE_PROFILES bash "$SCRIPTS_DIR/start.sh"
 
     [[ "$status" -eq 1 ]]
-    [[ "$output" == *'VOIPBIN_START: status=error reason="stale .env, re-run ./scripts/init.sh --yes"'* ]]
+    [[ "$output" == *'VOIPBIN_START: status=error reason="COMPOSE_PROFILES is missing from .env, add the line COMPOSE_PROFILES=internal-dns to it'* ]]
 }
 
 @test "start.sh missing .env keeps the run-init-first message (guard skipped)" {
@@ -244,5 +244,5 @@ teardown() {
     run bash "$SCRIPTS_DIR/start.sh"
 
     [[ "$status" -ne 0 ]]
-    [[ "$output" != *'VOIPBIN_START: status=error reason="stale .env'* ]]
+    [[ "$output" != *'VOIPBIN_START: status=error reason="COMPOSE_PROFILES is missing'* ]]
 }

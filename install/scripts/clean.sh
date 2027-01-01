@@ -36,7 +36,8 @@ show_usage() {
     echo "  voipbin> clean --all                # Full reset"
     echo ""
     echo "Note: Services will be stopped automatically if running."
-    echo "      Addresses the install added to the network interface stay until a reboot."
+    echo "      Addresses the install added to the network interface stay until a reboot;"
+    echo "      mkcert and its CA stay too."
     echo ""
 }
 
