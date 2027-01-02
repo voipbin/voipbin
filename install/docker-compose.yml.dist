@@ -47,7 +47,10 @@ services:
     volumes:
       - db_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      # MYSQL_PWD is expanded by the container's shell ($$ escapes compose
+      # interpolation), so the password stays out of the healthcheck config
+      # (docker inspect) and out of mysqladmin's argv (ps on the host).
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h localhost -uroot"]
       interval: 5s
       timeout: 5s
       retries: 10
