@@ -680,7 +680,7 @@ services:
     command: ./agent-manager
 
   ai-manager:
-    image: voipbin/bin-ai-manager@sha256:addc48b8ff192485b1b7d97533421ff05119b9d8f789fcc7f6ff2978de2a3427
+    image: voipbin/bin-ai-manager@sha256:4240c80b8aa7a80218119e5fb822f7944e0a9ecb983da0069e5c16934e2795b7
     logging: *default-logging
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2112/metrics"]

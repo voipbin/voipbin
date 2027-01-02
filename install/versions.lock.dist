@@ -4,11 +4,11 @@
   "target_commit": "5c6896861b0db9d7ff2e1d52c5014d7229053944",
   "target_commit_desc": "monorepo main (2026-12-31)",
   "dbscheme_monorepo_commit": "5c6896861b0db9d7ff2e1d52c5014d7229053944",
-  "generated": "2026-12-30T23:32:35.613819Z",
+  "generated": "2027-01-02T04:13:34.600509Z",
   "generated_by": "scripts/generate-versions-lock.sh and scripts/bump-image-digest.sh",
   "images": {
     "voipbin/bin-agent-manager": "sha256:6f1e642add1bc6d7a85cc53690c1001548e23a5bdca09e25fc33105c249b93c4",
-    "voipbin/bin-ai-manager": "sha256:addc48b8ff192485b1b7d97533421ff05119b9d8f789fcc7f6ff2978de2a3427",
+    "voipbin/bin-ai-manager": "sha256:4240c80b8aa7a80218119e5fb822f7944e0a9ecb983da0069e5c16934e2795b7",
     "voipbin/bin-api-manager": "sha256:631422ea4c5c3e3c3c85562f48b80c5683f5ec8f5cda71aa6a276feebb3eacdb",
     "voipbin/bin-billing-manager": "sha256:25e3ba64cbd40c47a47cb1377952e890b0a3753b6a21b9842727c7f1026783fc",
     "voipbin/bin-call-manager": "sha256:aba13efdf5b64bdc9899526a6f77cc8b9e281ff474c2679a6357cecfd47a1e47",
@@ -58,7 +58,7 @@
   },
   "image_source_tags": {
     "voipbin/bin-agent-manager": "5c6896861b0db9d7ff2e1d52c5014d7229053944",
-    "voipbin/bin-ai-manager": "5c6896861b0db9d7ff2e1d52c5014d7229053944",
+    "voipbin/bin-ai-manager": "dac7c8fdf68cee5a5dd0a5202d2fec8f9c9fd7ed",
     "voipbin/bin-api-manager": "5c6896861b0db9d7ff2e1d52c5014d7229053944",
     "voipbin/bin-billing-manager": "5c6896861b0db9d7ff2e1d52c5014d7229053944",
     "voipbin/bin-call-manager": "5c6896861b0db9d7ff2e1d52c5014d7229053944",
